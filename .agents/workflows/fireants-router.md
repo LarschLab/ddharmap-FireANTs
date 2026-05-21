@@ -19,6 +19,7 @@ Use this file when a task touches FireANTs code, tests, docs, scripts, tutorials
 | `fireants/io`, image loading, metadata, batching, keypoints, transforms | `.agents/workflows/core-registration-router.md` |
 | `fireants/registration`, moments, rigid, affine, Greedy, SyN, optimizers, distributed registration | `.agents/workflows/core-registration-router.md` |
 | `fireants/losses`, CC, MI, MSE, custom losses, masked losses | `.agents/workflows/core-registration-router.md` |
+| ANTs parity, ANTs-like quality, zebrafish registration, confocal-to-2P alignment, robust GPU registration tuning, profile calibration | `.agents/workflows/core-registration-router.md` |
 | `fused_ops`, CUDA kernels, fused sampler/composer, fused CC/MI | `.agents/workflows/fused-ops-router.md` |
 | `fireants/interpolator`, `USE_FFO`, backend fallback, PyTorch/CUDA parity | `.agents/workflows/fused-ops-router.md` |
 | `cli/fireantsRegistration`, ANTs-like argument parsing/output compatibility | `.agents/workflows/entrypoints-router.md` |

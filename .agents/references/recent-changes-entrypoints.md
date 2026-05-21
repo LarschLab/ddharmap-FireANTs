@@ -16,6 +16,14 @@ Purpose: append completed meaningful entrypoint, docs, tutorial, or script work.
 
 ## Log
 
+## 2026-05-21 - ANTs-parity calibration roadmap
+
+- Slice goal: give future agents a structured path for reproducing robust ANTs registrations with FireANTs before optimizing for GPU speed.
+- Passes completed: added an agent-facing ANTs-parity roadmap, routed ANTs-quality and zebrafish calibration tasks to it, and anchored the first calibration target on the L395_f11 round2 GCaMP-to-2P ANTs baseline.
+- What changed: `.agents/references/ants-parity-roadmap.md` now records the teacher ANTs context, fixed/moving paths, geometry, payload channels, incremental comparison pipeline, and required quantitative gates.
+- Rerun implications: future registration tuning should compare FireANTs candidates against the L395_f11 ANTs teacher output and treat GPU completion as insufficient without quality parity evidence.
+- Validation performed: documentation/routing inspection only; no registration run was required.
+
 ## 2026-05-18 - GUI status and invalid warped output guard
 
 - Slice goal: keep hover help from overwriting live GUI run status and prevent corrupt warped stacks from being reported as successful.

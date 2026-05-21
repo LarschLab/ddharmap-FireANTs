@@ -26,6 +26,7 @@ FireANTs uses a routed instruction system under `.agents/`. Keep this entrypoint
 - `.agents/workflows/fireants-router.md`: top-level workflow dispatcher.
 - `.agents/references/symbol-index.md`: compact public surface and owner index.
 - `.agents/references/registration-stage-map.md`: moments, rigid, affine, deformable, distributed registration flow.
+- `.agents/references/ants-parity-roadmap.md`: ANTs teacher-output calibration path for robust FireANTs registration tuning.
 - `.agents/references/entrypoint-stage-map.md`: CLI, template builder, tutorials, and paper-script flow.
 - `.agents/references/fused-ops-semantics.md`: fused CUDA, dispatcher, fallback, and parity rules.
 - `.agents/references/image-transform-semantics.md`: image metadata, coordinate spaces, segmentation, batching, and transforms.
