@@ -125,7 +125,7 @@ def save_moved(moved_tensor, id_list, save_dir, template_img, prefix=None):
                 # create itk object
                 img = sitk.GetImageFromArray(movedimg)
                 img.CopyInformation(template_img.itk_image)
-                sitk.WriteImage(img, f"{save_dir}/{savename}.nii.gz")
+                sitk.WriteImage(img, f"{save_dir}/{savename}.tif")
                 print(f"Saved moved image {savename}.")
             torch.distributed.barrier()
         else:

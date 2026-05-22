@@ -18,6 +18,7 @@ from fireants.gui.runner import (
     PIPELINE_ANTS_RIGID_AFFINE_SYN,
     REGISTRATION_PROFILE_NAMES,
     SUPPORTED_GREEDY_OPTIMIZERS,
+    SUPPORTED_IMAGE_EXTENSIONS,
     SUPPORTED_LOSS_TYPES,
     SUPPORTED_MOMENTS_ORIENTATIONS,
     SUPPORTED_OUTPUT_IMAGE_EXTENSIONS,
@@ -77,7 +78,7 @@ def _set_help(widget, text: str) -> None:
 
 def is_supported_image_path(path: Path) -> bool:
     name = path.name.lower()
-    return any(name.endswith(suffix) for suffix in SUPPORTED_OUTPUT_IMAGE_EXTENSIONS)
+    return any(name.endswith(suffix) for suffix in SUPPORTED_IMAGE_EXTENSIONS)
 
 
 def image_paths_from_mime(mime_data: QMimeData) -> List[Path]:
@@ -298,7 +299,7 @@ class MainWindow(QMainWindow):
         self.profile_combo.currentTextChanged.connect(self.apply_profile_preset)
         _set_help(self.fixed_path_edit, "Fixed bridge path. This image defines the output space for registration.")
         _set_help(self.output_path_edit, "Output folder. Each run creates a timestamped child folder here.")
-        _set_help(self.output_format_combo, "File format for warped images. Transform fields remain NIfTI for ANTs compatibility.")
+        _set_help(self.output_format_combo, "File format for warped images. Transform fields are written as uncompressed NIfTI for ANTs compatibility.")
         _set_help(self.device_edit, "Compute device, such as cuda:0, mps, or cpu. GPU devices are faster but have stricter memory limits.")
         _set_help(choose_fixed, "Browse for the fixed reference bridge stack.")
         _set_help(choose_output, "Browse for the folder where registered outputs should be written.")
@@ -715,6 +716,8 @@ class MainWindow(QMainWindow):
         settings.preview_enabled = _as_bool(self.settings_store.value("profile/preview_enabled", settings.preview_enabled))
         settings.preview_max_side = int(self.settings_store.value("profile/preview_max_side", settings.preview_max_side))
         settings.output_image_extension = str(self.settings_store.value("profile/output_image_extension", settings.output_image_extension))
+        if settings.output_image_extension not in SUPPORTED_OUTPUT_IMAGE_EXTENSIONS:
+            settings.output_image_extension = RegistrationSettings().output_image_extension
         validate_registration_settings(settings)
         self._loading_profile_fields = True
         self.profile_combo.setCurrentText(profile_name)

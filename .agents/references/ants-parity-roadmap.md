@@ -70,6 +70,42 @@ Important geometry:
 5. Investigate semantic gaps before broad parameter search: histogram matching, smoothing sigmas, MI behavior, interpolation, coordinate conventions, and transform application.
 6. After semantic gaps are understood, sweep candidate losses, learning rates, scales, iterations, smoothing, optimizer, and full-resolution inclusion.
 
+## Calibration Harness
+
+Use the Rigid+Affine harness for the first measurable FireANTs-vs-ANTs pass:
+
+```bash
+python -m fireants.scripts.ants_parity_calibration
+```
+
+The harness defaults to the L395_f11 fixed, moving, ANTs teacher, teacher affine, teacher warp, and payload-channel paths above. It can write initial, rigid, rigid+affine, and rigid+affine+SyN warped bridge outputs, payload outputs, readable transform artifacts, `metrics.json`, and `metrics.csv` under its output directory. The first interpretation rule is strict: if Rigid+Affine does not improve fixed-space proxy metrics and move toward the ANTs teacher, investigate global-stage semantics before treating SyN tuning as a quality pass.
+
+For targeted Affine semantics campaigns, prefer the cached-rigid profile over the broad grid:
+
+```bash
+python -m fireants.scripts.ants_parity_overnight \
+  --output-root /Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_targeted_affine_v2_$(date +%Y%m%d_%H%M%S) \
+  --device cpu \
+  --max-workers 2 \
+  --stop-after-hours 11.5 \
+  --warped-extension .nii.gz \
+  --resume \
+  --campaign-profile targeted-affine-v2
+```
+
+This profile prewarms two Rigid caches, runs a narrow non-teacher Affine grid with teacher anchors, promotes the top non-teacher bounded candidates to full Affine schedules, then launches only six SyN diagnostics. `ants_parity_calibration` also supports `--rigid-cache-dir` and `--stop-after-rigid`; candidate `metrics.json` includes Affine matrix diagnostics and SyN warp/loss diagnostics.
+
+For quick pipeline checks without waiting for a full calibration:
+
+```bash
+python -m fireants.scripts.ants_parity_calibration \
+  --output-dir /tmp/fireants_ants_parity_l395_syn_smoke \
+  --rigid-scales 12 --rigid-iterations 1 --rigid-smoothing-sigmas 4 \
+  --affine-scales 12 --affine-iterations 1 --affine-smoothing-sigmas 4 \
+  --syn-scales 12 --syn-iterations 1 --syn-smoothing-sigmas 4 \
+  --skip-default-payloads
+```
+
 ## Payload Channels
 
 Use payload channels as secondary validation after the GCaMP bridge registration is credible:

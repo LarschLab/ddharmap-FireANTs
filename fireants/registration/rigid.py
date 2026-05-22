@@ -311,7 +311,7 @@ class RigidRegistration(AbstractRegistration):
         # save initial affine transform to initialize grid 
         self._emit_progress(event="stage_start", stage="Rigid", total_iterations=sum(self.iterations))
 
-        for scale, iters in zip(self.scales, self.iterations):
+        for scale_index, (scale, iters) in enumerate(zip(self.scales, self.iterations)):
             # reset
             self.convergence_monitor.reset()
             prev_loss = np.inf
@@ -324,12 +324,13 @@ class RigidRegistration(AbstractRegistration):
             mov_size_down = [max(int(s / scale), MIN_IMG_SIZE) for s in moving_arrays.shape[2:]]
             # downsample
             if self.blur and scale > 1:
-                sigmas = 0.5 * torch.tensor(
-                    [sz / szdown for sz, szdown in zip(fixed_size, size_down)],
+                gaussians = self._gaussians_for_scale(
+                    scale_index,
+                    fixed_size,
+                    size_down,
                     device=fixed_arrays.device,
                     dtype=moving_arrays.dtype,
                 )
-                gaussians = [gaussian_1d(s, truncated=2) for s in sigmas]
                 fixed_image_down = self._downsample_image_and_mask(
                     fixed_arrays,
                     size=size_down,
@@ -344,8 +345,9 @@ class RigidRegistration(AbstractRegistration):
                     gaussians=gaussians,
                     align_corners=True,
                 )
-                # extra Gaussian smoothing should also ignore the mask channel
-                moving_image_blur = self._smooth_image_not_mask(moving_image_blur, gaussians)
+                if gaussians is not None:
+                    # extra Gaussian smoothing should also ignore the mask channel
+                    moving_image_blur = self._smooth_image_not_mask(moving_image_blur, gaussians)
             else:
                 if scale > 1:
                     fixed_image_down = device_aware_interpolate(

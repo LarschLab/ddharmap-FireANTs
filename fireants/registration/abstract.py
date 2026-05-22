@@ -26,7 +26,7 @@ from fireants.utils.util import ConvergenceMonitor
 from torch.nn import functional as F
 from functools import partial
 from fireants.utils.imageutils import is_torch_float_type, downsample 
-from fireants.losses.cc import separable_filtering
+from fireants.losses.cc import gaussian_1d, separable_filtering
 from fireants.interpolator import fireants_interpolator
 from fireants.interpolator.grid_sample import device_aware_interpolate
 from fireants.io.keypoints import BatchedKeypoints
@@ -99,6 +99,7 @@ class AbstractRegistration(ABC):
                 cc_kernel_size: int = 3,
                 reduction: str = 'mean',
                 tolerance: float = 1e-6, max_tolerance_iters: int = 10,
+                smoothing_sigmas: Optional[List[float]] = None,
                 progress_bar: bool = True,
                 progress_callback: ProgressCallback = None,
                 dtype: torch.dtype = torch.float32,
@@ -111,6 +112,9 @@ class AbstractRegistration(ABC):
         _assert_check_scales_decreasing(self.scales)
         self.iterations = iterations
         assert len(self.iterations) == len(self.scales), "Number of iterations must match number of scales"
+        if smoothing_sigmas is not None and len(smoothing_sigmas) != len(self.scales):
+            raise ValueError("smoothing_sigmas must match number of scales")
+        self.smoothing_sigmas = smoothing_sigmas
         # check for fixed and moving image sizes
         self.fixed_images = fixed_images
         self.moving_images = moving_images
@@ -196,6 +200,28 @@ class AbstractRegistration(ABC):
     def _ensure_finite_tensor(self, tensor: torch.Tensor, stage: str, scale: Any, iteration: int, name: str) -> None:
         if not torch.isfinite(tensor.detach()).all().cpu().item():
             raise FloatingPointError(f"{stage} produced non-finite {name} at scale {scale}, iteration {iteration}")
+
+    def _gaussians_for_scale(
+        self,
+        scale_index: int,
+        fixed_size,
+        size_down,
+        *,
+        device: torch.device,
+        dtype: torch.dtype,
+    ):
+        if self.smoothing_sigmas is None:
+            sigmas = 0.5 * torch.tensor(
+                [sz / szdown for sz, szdown in zip(fixed_size, size_down)],
+                device=device,
+                dtype=dtype,
+            )
+        else:
+            sigma = float(self.smoothing_sigmas[scale_index])
+            if sigma <= 0:
+                return None
+            sigmas = torch.zeros(self.dims, device=device, dtype=dtype) + sigma
+        return [gaussian_1d(s, truncated=2) for s in sigmas]
 
     def _split_image_and_mask_last_channel(self, arrays: torch.Tensor):
         """Split arrays into (image_channels, mask_channel) if in masked mode.
@@ -406,6 +432,10 @@ class AbstractRegistration(ABC):
         moved_coords = self.get_warp_parameters(fixed_images, moving_images, shape=shape, **warp_kwargs)
         if interpolation_device is not None:
             moving_arrays = moving_arrays.to(interpolation_device)
+            moved_coords = {
+                key: value.to(interpolation_device) if isinstance(value, torch.Tensor) else value
+                for key, value in moved_coords.items()
+            }
         interpolate_mode = moving_images.get_interpolator_type()
         moved_image = fireants_interpolator(moving_arrays, **moved_coords, mode=interpolate_mode, align_corners=True)  # [N, C, H, W, [D]]
         return moved_image

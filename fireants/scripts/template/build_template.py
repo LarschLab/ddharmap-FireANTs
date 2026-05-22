@@ -201,8 +201,8 @@ def main(args):
                 img_array = (normalize(img_array) * 255.0).astype(np.uint8)
             itk_img = sitk.GetImageFromArray(img_array)
             itk_img.CopyInformation(init_template.itk_image)
-            sitk.WriteImage(itk_img, f"{args.save_dir}/template_{epoch}.nii.gz")
-            logger.info(f"Saved template {epoch} to {args.save_dir}/template_{epoch}.nii.gz")
+            sitk.WriteImage(itk_img, f"{args.save_dir}/template_{epoch}.tif")
+            logger.info(f"Saved template {epoch} to {args.save_dir}/template_{epoch}.tif")
 
     # cleanup
     parallel_state.cleanup_parallel_state()

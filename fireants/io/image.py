@@ -28,7 +28,7 @@ from fireants.utils.util import check_and_raise_cond, augment_filenames
 import logging
 from copy import deepcopy
 import os
-from fireants.utils.globals import PERMITTED_ANTS_WARP_EXT
+from fireants.utils.globals import PERMITTED_IMAGE_EXT
 from fireants.interpolator import fireants_interpolator as fi
 # logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -577,7 +577,7 @@ class FakeBatchedImages:
         return self.tensor.shape
 
 
-    def write_image(self, filenames: Union[str, List[str]], permitted_ext: List[str] = PERMITTED_ANTS_WARP_EXT):
+    def write_image(self, filenames: Union[str, List[str]], permitted_ext: List[str] = PERMITTED_IMAGE_EXT):
         """
         Save tensor elements to disk as SimpleITK images.
 

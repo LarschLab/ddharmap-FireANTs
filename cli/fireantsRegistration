@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import numpy as np
 import argparse
 import os
 import sys
@@ -9,8 +8,8 @@ import torch
 import logging
 from typing import List, Optional, Union, Tuple
 
-from fireants.utils.globals import PERMITTED_ANTS_WARP_EXT
 from fireants.io.image import Image, BatchedImages, FakeBatchedImages
+from fireants.io.preprocessing import preprocess_pair_tensors, winsorize_tensor
 from fireants.registration.rigid import RigidRegistration
 from fireants.registration.affine import AffineRegistration
 from fireants.registration.moments import MomentsRegistration
@@ -21,6 +20,8 @@ from fireants.registration.syn import SyNRegistration
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+SUPPORTED_OUTPUT_IMAGE_EXTENSIONS = (".tif", ".tiff", ".nii", ".nrrd", ".mha", ".mhd")
+
 def _guess_val(val):
     ''' for a key-value pair, if the value is an integer, convert it to an int, else float, else string '''
     try:
@@ -30,6 +31,9 @@ def _guess_val(val):
     except:
         v = val
     return v
+
+def _is_number(value):
+    return isinstance(value, (int, float))
 
 def is_compatible_next_transform(prev_transforms: List[str], transform_type: str) -> bool:
     ''' check if the transform type is compatible with the previous transforms '''
@@ -70,7 +74,7 @@ def parse_args():
     parser.add_argument('--use-histogram-matching', type=int, default=0,
                       help='Use histogram matching (0 or 1)')
     parser.add_argument('--smoothing-sigmas', type=str, action='append', required=False,
-                      help='Smoothing sigmas for multi-resolution. One per transform (ignored, kept for compatibility).')
+                      help='Smoothing sigmas for multi-resolution. One per transform.')
     parser.add_argument('--interpolation', type=str, default='Linear',
                       choices=['Linear', 'NearestNeighbor'],
                       help='Interpolation type for warped image')
@@ -90,17 +94,19 @@ def parse_args():
 
     return parser.parse_args()
 
-def preprocess_images(fixed_image, moving_image, normalize_image_intensities, winsorize_image_intensities):
+def preprocess_images(fixed_image, moving_image, normalize_image_intensities, winsorize_image_intensities, use_histogram_matching=False):
     ''' preprocess the images '''
-    def normalize(array):
-        return (array - array.min()) / (array.max() - array.min())
+    winsorize_lower = winsorize_upper = None
     if winsorize_image_intensities:
-        w1, w2 = [float(x) for x in winsorize_image_intensities.split(',')]
-        fixed_image.array = winsorize(fixed_image.array, w1, w2)
-        moving_image.array = winsorize(moving_image.array, w1, w2)
-    if normalize_image_intensities:
-        fixed_image.array = normalize(fixed_image.array)
-        moving_image.array = normalize(moving_image.array)
+        winsorize_lower, winsorize_upper = [float(x) for x in winsorize_image_intensities.split(',')]
+    fixed_image.array, moving_image.array = preprocess_pair_tensors(
+        fixed_image.array,
+        moving_image.array,
+        winsorize_lower=winsorize_lower,
+        winsorize_upper=winsorize_upper,
+        histogram_matching=bool(use_histogram_matching),
+        normalize=bool(normalize_image_intensities),
+    )
     return fixed_image, moving_image
 
 def winsorize(array: torch.Tensor, w1: float, w2: float) -> torch.Tensor:
@@ -108,19 +114,10 @@ def winsorize(array: torch.Tensor, w1: float, w2: float) -> torch.Tensor:
 
     doing this in numpy because torch percentile breaks for large tensors
     '''
-    nparray = array.cpu().numpy()
-    if w1 <= 1 and w2 <= 1:  # probably in fractions [0, 1]
-        w1 = np.percentile(nparray, w1 * 100)
-        w2 = np.percentile(nparray, w2 * 100)
-    elif w1 <= 100 and w2 > 1 and w2 <= 100:  # probably in fraction
-        w1 = np.percentile(nparray, w1)
-        w2 = np.percentile(nparray, w2)
-    else:
-        raise ValueError(f"Unsupported winsorize parameters: {w1}, {w2}")
-    nparray[nparray < w1] = w1
-    nparray[nparray > w2] = w2
-    nparray = (nparray - w1)
-    return torch.from_numpy(nparray).to(array.device).to(array.dtype)
+    if w1 > 1 or w2 > 1:
+        w1 = w1 / 100.0
+        w2 = w2 / 100.0
+    return winsorize_tensor(array, w1, w2)
 
 def parse_moment_transform(transform_type: str) -> Tuple[bool, str]:
     ''' transform the moment matching params into a number (which order moments) and a string (which orientation) '''
@@ -153,10 +150,16 @@ def parse_transform(transform_str: str, args: argparse.Namespace) -> Tuple[str, 
         opt_id = 2
     elif transform_type == 'SyN' or transform_type == 'Greedy':
         pd['optimizer_lr'] = float(params[0])
-        pd['optimizer'] = 'Adam' if len(params) < 2 else params[1]
-        pd['smooth_warp_sigma'] = params[2] if len(params) > 2 else args.smooth_warp_sigma
-        pd['smooth_grad_sigma'] = params[3] if len(params) > 3 else args.smooth_grad_sigma
-        opt_id = 4
+        if len(params) > 1 and str(params[1]) not in {'Adam', 'SGD'}:
+            pd['optimizer'] = 'Adam'
+            pd['smooth_warp_sigma'] = float(params[1])
+            pd['smooth_grad_sigma'] = float(params[2]) if len(params) > 2 else args.smooth_grad_sigma
+            opt_id = 3
+        else:
+            pd['optimizer'] = 'Adam' if len(params) < 2 else params[1]
+            pd['smooth_warp_sigma'] = params[2] if len(params) > 2 else args.smooth_warp_sigma
+            pd['smooth_grad_sigma'] = params[3] if len(params) > 3 else args.smooth_grad_sigma
+            opt_id = 4
     # add other keyword arguments if necessary
     for i in range(opt_id, len(params)):
         if "=" in params[i]:
@@ -183,13 +186,18 @@ def parse_metric(metric_str: str) -> Tuple[str, List[Union[str, float]]]:
         opt_id = 2
     elif metric_type in ['CC', 'Correlation']:
         pd['loss_type'] = 'cc'
-        pd['cc_kernel_size'] = int(params[2]) if len(params) > 2 else 5
+        if len(params) > 3 and _is_number(params[2]):
+            radius = int(params[3])
+            pd['cc_kernel_size'] = 2 * radius + 1
+        else:
+            pd['cc_kernel_size'] = int(params[2]) if len(params) > 2 else 5
         opt_id = 3
     elif metric_type in ['MI', 'MutualInformation']:
         pd['loss_type'] = 'mi'
-        pd['mi_kernel_type'] = params[2] if len(params) > 2 else 'gaussian'
+        ants_order = len(params) > 3 and _is_number(params[2])
+        pd['mi_kernel_type'] = 'gaussian' if ants_order else (params[2] if len(params) > 2 else 'gaussian')
         pd['loss_params'] = {
-            'num_bins': int(params[3]) if len(params) > 3 else 32,
+            'num_bins': int(params[3]) if ants_order else (int(params[3]) if len(params) > 3 else 32),
         }
         opt_id = 4
     elif metric_type in ['Custom']:
@@ -284,6 +292,18 @@ def parse_convergence(conv_str: str) -> Tuple[List[int], float, int]:
     window = int(conv_str.split(',')[2].rstrip(']'))
     return iterations, tolerance, window
 
+def parse_smoothing_sigmas(raw_value: Optional[str], expected_len: int) -> Optional[List[float]]:
+    if raw_value is None:
+        return None
+    value = raw_value.strip()
+    if value.endswith("vox"):
+        value = value[:-3]
+    sep = 'x' if 'x' in value else ','
+    sigmas = [float(item) for item in value.split(sep) if item.strip()]
+    if len(sigmas) != expected_len:
+        raise ValueError(f"Smoothing sigmas must match shrink factors, got {raw_value}")
+    return sigmas
+
 def parse_list_arg(arg: str) -> List[float]:
     """Parse comma-separated list argument."""
     return [float(x) for x in arg.split(',')]
@@ -307,7 +327,7 @@ This tool provides a command-line interface for medical image registration, simi
 Required Arguments:
 ------------------
 --output [prefix,warped_image]
-    Output prefix for transforms and warped image path. If only prefix is provided, warped image will be saved as prefix_warped.nii.gz
+    Output prefix for transforms and warped image path. If only prefix is provided, warped image will be saved as prefix_warped.tif
 
 --transform [type,params]
     Transform type and parameters. Can be specified multiple times for multi-stage registration.
@@ -434,10 +454,6 @@ def main():
             logger.error(f"Shrink factors and iterations must be the same length, {shrink_str} and {conv_str} are not the same length")
             sys.exit(1)
 
-    # TODO: implement histogram matching
-    if args.use_histogram_matching:
-        logger.warning("Histogram matching not implemented yet, ignoring this parameter...")
-
     # Set up logging
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
@@ -446,12 +462,12 @@ def main():
     # Parse output paths
     try:
         output_prefix, warped_image_file = args.output.split(',')
-        if not any([warped_image_file.endswith(ext) for ext in PERMITTED_ANTS_WARP_EXT]):
-            warped_image_file = output_prefix + "_warped.nii.gz"   # save as nii.gz by default
+        if not any([warped_image_file.endswith(ext) for ext in SUPPORTED_OUTPUT_IMAGE_EXTENSIONS]):
+            warped_image_file = output_prefix + "_warped.tif"
     except:
         # maybe only prefix was provided
         output_prefix = args.output
-        warped_image_file = output_prefix + "_warped.nii.gz"
+        warped_image_file = output_prefix + "_warped.tif"
 
     # Load masks if provided
     if args.mask:
@@ -470,7 +486,13 @@ def main():
         fixed_image, moving_image, transform_type = args.initial_moving_transform.replace("[", "").replace("]", "").split(',')
         fixed_image = load_image(fixed_image, device=args.device)
         moving_image = load_image(moving_image, device=args.device)
-        fixed_image, moving_image = preprocess_images(fixed_image, moving_image, args.normalize_image_intensities, args.winsorize_image_intensities)
+        fixed_image, moving_image = preprocess_images(
+            fixed_image,
+            moving_image,
+            args.normalize_image_intensities,
+            args.winsorize_image_intensities,
+            args.use_histogram_matching,
+        )
         # apply masks if provided
         if fixed_mask is not None:
             fixed_image.array = fixed_image.array * fixed_mask.array
@@ -498,7 +520,10 @@ def main():
     prev_transform_type = 'Moments' if moments_reg is not None else None
 
     # Process each transform in sequence
-    for i, (transform_str, metric_str, conv_str, shrink_str) in enumerate(zip(args.transform, args.metric, args.convergence, args.shrink_factors)):
+    smoothing_sigmas_by_stage = list(args.smoothing_sigmas or [])
+    if len(smoothing_sigmas_by_stage) < len(args.transform):
+        smoothing_sigmas_by_stage.extend([None] * (len(args.transform) - len(smoothing_sigmas_by_stage)))
+    for i, (transform_str, metric_str, conv_str, shrink_str, smoothing_str) in enumerate(zip(args.transform, args.metric, args.convergence, args.shrink_factors, smoothing_sigmas_by_stage)):
     # Parse multi-resolution parameters
         # Parse transform parameters
         transform_type, transform_params = parse_transform(transform_str, args)
@@ -511,7 +536,13 @@ def main():
         # load images
         fixed_image = load_image(fixed_path, device=args.device)
         moving_image = load_image(moving_path, device=args.device)
-        fixed_image, moving_image = preprocess_images(fixed_image, moving_image, args.normalize_image_intensities, args.winsorize_image_intensities)
+        fixed_image, moving_image = preprocess_images(
+            fixed_image,
+            moving_image,
+            args.normalize_image_intensities,
+            args.winsorize_image_intensities,
+            args.use_histogram_matching,
+        )
         # apply masks if provided
         if fixed_mask is not None:
             fixed_image.array = fixed_image.array * fixed_mask.array
@@ -522,6 +553,7 @@ def main():
 
         # Parse multi-resolution parameters
         shrink_factors = [float(x) for x in shrink_str.split('x')]
+        smoothing_sigmas = parse_smoothing_sigmas(smoothing_str, len(shrink_factors))
         iterations, tolerance, window = parse_convergence(conv_str)
 
         # gather parameters to pass to the registration from previous step
@@ -529,6 +561,8 @@ def main():
         merged_params = {**prev_transform_params, **transform_params, **metric_params}
         merged_params['tolerance'] = tolerance
         merged_params['max_tolerance_iters'] = window
+        if smoothing_sigmas is not None:
+            merged_params['smoothing_sigmas'] = smoothing_sigmas
 
         # Initialize registration based on transform type
         if transform_type == 'Rigid':
@@ -617,7 +651,7 @@ def main():
     if transform_type in ['Rigid', 'Affine']:
         transform_file = f"{output_prefix}0GenericAffine.txt"
     else:
-        transform_file = f"{output_prefix}0Warp.nii.gz"
+        transform_file = f"{output_prefix}0Warp.nii"
     Path(transform_file).parent.mkdir(parents=True, exist_ok=True)
     reg.save_as_ants_transforms(str(transform_file))
     logger.info(f"Saved transform to {transform_file}")
@@ -625,5 +659,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
-

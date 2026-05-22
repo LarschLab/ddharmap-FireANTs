@@ -16,6 +16,54 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-05-22 - targeted cached-rigid ANTs parity profile
+
+- Slice goal: prepare the 12-hour L395 follow-up to spend compute on Affine semantics instead of rerunning identical Rigid stages.
+- Passes completed: added Rigid cache write/read and `--stop-after-rigid` support, Affine matrix diagnostics, SyN warp/loss diagnostics, the `targeted-affine-v2` overnight campaign profile, and summarized the completed targeted run in the calibration report.
+- What changed: `ants_parity_calibration` now accepts `--rigid-cache-dir` and records Affine/SyN diagnostics in `metrics.json`. `ants_parity_overnight --campaign-profile targeted-affine-v2` prewarms two Rigid caches, runs 80 non-teacher bounded Affine candidates plus 12 teacher anchors, promotes the top 24 non-teacher bounded candidates to full Affine schedules, and runs six SyN diagnostics.
+- Rerun implications: targeted run completed with two strict-gate non-teacher Affine passes and four SyN diagnostics that were metric no-ops; prioritize Affine center/update semantics and SyN update-gradient diagnosis over broader search.
+- Validation performed: `python -m py_compile fireants/scripts/ants_parity_calibration.py fireants/scripts/ants_parity_overnight.py tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_gui_runner.py`; launched CPU campaign under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_targeted_affine_v2_20260522_063052` with parent PID `95861`.
+
+## 2026-05-22 - L395 calibration report
+
+- Slice goal: capture the accumulated L395 ANTs-parity calibration evidence in a durable reference before the next owner-layer investigation.
+- Passes completed: summarized full MPS/CPU SyN probes, canonical no-SyN metrics, targeted global follow-ups, affine transform inspection, the small affine grid, and the full 7-hour two-worker campaign.
+- What changed: added `.agents/references/ants-parity-calibration-report-2026-05-22.md` with run paths, key metrics, conclusions, and recommended next steps.
+- Rerun implications: use the report as the baseline for the next Affine owner-semantics pass; prioritize why teacher-initialized affine is strong while FireANTs-discovered affine regresses, and diagnose SyN no-op behavior before broader SyN sweeps.
+- Validation performed: documentation-only update; report values were transcribed from the completed calibration outputs and prior run logs.
+
+## 2026-05-21 - Time-budgeted L395 campaign launch
+
+- Slice goal: expand the short Affine-only overnight pass into a 6-8 hour campaign with Affine diagnostics followed by bounded SyN probes.
+- Passes completed: added geometry-preserving `.nii.gz` output selection, Rigid/Affine optimizer and around-center switches, Affine initialization modes including ANTs teacher affine loading, and a two-worker time-budgeted campaign scheduler with Affine-first then SyN phase ordering.
+- What changed: `ants_parity_calibration` now exposes `--warped-extension`, `--rigid-optimizer`, `--affine-optimizer`, `--rigid-around-center/--no-rigid-around-center`, `--affine-around-center/--no-affine-around-center`, and `--affine-init {rigid,identity,cof,teacher}`. `ants_parity_overnight` now builds the 208-candidate Affine diagnostic queue, ranks global profiles, and starts bounded SyN candidates until the configured time budget expires.
+- Rerun implications: use `.nii.gz` warped outputs for calibration gates; previous `.tif` runs can have false geometry-gate failures even when tensors are finite and non-constant.
+- Validation performed: `python -m py_compile fireants/scripts/ants_parity_calibration.py fireants/scripts/ants_parity_overnight.py`; `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; launched active 7-hour CPU campaign under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_campaign_20260521_222022` with parent PID `79284`.
+
+## 2026-05-21 - Overnight affine calibration tools
+
+- Slice goal: turn the Affine-first calibration plan into repeatable overnight tooling.
+- Passes completed: added an affine inspection helper and an orchestration-only overnight candidate-grid runner; ran affine inspection against the canonical FireANTs no-SyN affine and launched the CPU affine grid.
+- What changed: `fireants.scripts.ants_parity_affine_inspect` applies ANTs/FireANTs affine transforms as-read and inverted, writes fixed-space warped images, and scores fixed/teacher metrics. `fireants.scripts.ants_parity_overnight` runs bounded no-SyN affine candidates and incrementally writes `comparison.csv`/`comparison.json`.
+- Rerun implications: use the overnight grid output to choose the next Affine owner investigation; the affine inspection result shows ANTs teacher affine as-read scores close to the teacher while FireANTs affine reproduces the failing canonical metrics.
+- Validation performed: `python -m py_compile fireants/scripts/ants_parity_overnight.py fireants/scripts/ants_parity_affine_inspect.py`; `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; affine inspection under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_affine_inspect_20260521_164755`; active overnight grid under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_overnight_affine_grid_20260521_164922`.
+
+## 2026-05-21 - L395 quality calibration gate results
+
+- Slice goal: execute the full-quality L395 ANTs-teacher calibration path and isolate the first failing stage.
+- Passes completed: preflight tests passed; full MPS run reached SyN scale 2 before MPS OOM; CPU no-SyN canonical run completed with both default payload outputs; targeted global follow-ups covered lower Rigid/Affine LR, MI 64 bins, and disabled histogram matching.
+- What changed: no code changed in this pass; calibration evidence now shows Rigid improves strongly but Affine regresses MSE/MAE against both fixed and teacher across all tested global candidates. Full CPU SyN scale 1 is not an interactive gate path on this volume, projecting roughly 3.25 hours for the final 10-iteration scale after the first iteration took about 21.6 minutes.
+- Rerun implications: do not spend more cycles tuning SyN until Affine is fixed or bypassed; use no-SyN runs with `--skip-default-payloads` for fast global-stage comparisons, then rerun payloads only for the winning global profile.
+- Validation performed: `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; MPS full run under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_calibration_l395_full_mps_20260521_145909`; CPU no-SyN canonical with payloads under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_calibration_l395_no_syn_cpu_20260521_160047`; targeted CPU no-SyN candidates under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_calibration_l395_global_*_cpu_20260521_160757`.
+
+## 2026-05-21 - ANTs-style smoothing and MPS evaluation fallback
+
+- Slice goal: close owner-layer semantic gaps found while extending ANTs-teacher calibration beyond Rigid+Affine.
+- Passes completed: added optional per-scale smoothing sigma support to shared registration setup and Rigid/Affine/SyN optimization, fixed SyN inverse-warp resize composition, and made `evaluate(..., interpolation_device=...)` move affine/grid coordinates as well as input tensors.
+- What changed: ANTs-like callers can now pass explicit voxel smoothing sigmas such as `4x3x2x1vox`; MPS output-time CPU interpolation fallback works for affine-style registrations as well as deformable registrations.
+- Rerun implications: rerun L395 calibration with explicit teacher smoothing before interpreting profile quality; prior MPS payload application failures from unsupported `grid_sampler_3d` should no longer block output writing.
+- Validation performed: `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; `python -m pytest -q tests/test_gui_runner.py::test_run_batch_registration_writes_outputs_on_mps_when_available tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_mps_registration_smoke.py`; L395 reduced SyN smoke under `/tmp/fireants_ants_parity_l395_syn_smoke_20260521`; L395 payload smoke under `/tmp/fireants_ants_parity_l395_payload_smoke_20260521_b`. Broader `tests/test_basic_registration.py` and `tests/test_deformable_registration.py` were blocked by missing `tests/test_data` files in this checkout.
+
 ## 2026-05-18 - Registration non-finite state guards
 
 - Slice goal: stop Rigid, Affine, and SyN optimization as soon as numerical divergence is detected.

@@ -15,6 +15,7 @@ import numpy as np
 import torch
 
 from fireants.io.image import BatchedImages, FakeBatchedImages, Image
+from fireants.io.preprocessing import preprocess_pair_tensors, winsorize_tensor as _shared_winsorize_tensor
 from fireants.interpolator.grid_sample import device_aware_interpolate
 from fireants.registration.affine import AffineRegistration
 from fireants.registration.greedy import GreedyRegistration
@@ -32,7 +33,8 @@ SUPPORTED_LOSS_TYPES = ("cc", "mse", "mi", "fusedcc", "fusedmi", "noop")
 SUPPORTED_MOMENTS_ORIENTATIONS = ("rot", "antirot", "both")
 SUPPORTED_GREEDY_OPTIMIZERS = ("Adam", "SGD")
 SUPPORTED_SYN_OPTIMIZERS = ("Adam", "SGD")
-SUPPORTED_OUTPUT_IMAGE_EXTENSIONS = (".nii.gz", ".nii", ".nrrd", ".mha", ".mhd", ".tif", ".tiff")
+SUPPORTED_IMAGE_EXTENSIONS = (".nii.gz", ".nii", ".nrrd", ".mha", ".mhd", ".tif", ".tiff")
+SUPPORTED_OUTPUT_IMAGE_EXTENSIONS = (".tif", ".tiff", ".nii", ".nrrd", ".mha", ".mhd")
 
 
 @dataclass
@@ -44,6 +46,7 @@ class RegistrationSettings:
     winsorize_enabled: bool = False
     winsorize_lower: float = 0.05
     winsorize_upper: float = 0.95
+    histogram_matching: bool = False
     moments_scale: float = 1.0
     moments_order: int = 2
     moments_orientation: str = "rot"
@@ -52,11 +55,13 @@ class RegistrationSettings:
     rigid_mi_bins: int = 32
     rigid_scales: List[float] = field(default_factory=lambda: [12, 8, 4, 2])
     rigid_iterations: List[int] = field(default_factory=lambda: [100, 100, 75, 25])
+    rigid_smoothing_sigmas: Optional[List[float]] = None
     rigid_lr: float = 3e-2
     affine_loss_type: str = "cc"
     affine_mi_bins: int = 32
     affine_scales: List[float] = field(default_factory=lambda: [4, 2, 1])
     affine_iterations: List[int] = field(default_factory=lambda: [100, 50, 25])
+    affine_smoothing_sigmas: Optional[List[float]] = None
     affine_lr: float = 3e-3
     greedy_scales: List[float] = field(default_factory=lambda: [4, 2, 1])
     greedy_iterations: List[int] = field(default_factory=lambda: [100, 50, 25])
@@ -68,6 +73,7 @@ class RegistrationSettings:
     syn_cc_kernel_size: int = 7
     syn_scales: List[float] = field(default_factory=lambda: [12, 8, 4, 2, 1])
     syn_iterations: List[int] = field(default_factory=lambda: [100, 100, 75, 50, 10])
+    syn_smoothing_sigmas: Optional[List[float]] = None
     syn_lr: float = 0.1
     syn_optimizer: str = "Adam"
     syn_optimizer_params: Dict[str, Any] = field(default_factory=dict)
@@ -75,7 +81,7 @@ class RegistrationSettings:
     smooth_grad_sigma: float = 1.0
     preview_enabled: bool = True
     preview_max_side: int = 320
-    output_image_extension: str = ".nii.gz"
+    output_image_extension: str = ".tif"
     progress_bar: bool = False
     metrics_dir: Optional[Path] = None
 
@@ -106,25 +112,29 @@ def registration_settings_for_profile(profile_name: str) -> RegistrationSettings
     if profile_name == "ANTs-like SyN":
         settings.pipeline = PIPELINE_ANTS_RIGID_AFFINE_SYN
         settings.winsorize_enabled = True
-        settings.rigid_loss_type = "mse"
+        settings.histogram_matching = True
+        settings.rigid_loss_type = "mi"
         settings.rigid_mi_bins = 32
         settings.rigid_scales = [12, 8, 4, 2]
-        settings.rigid_iterations = [100, 100, 75, 25]
-        settings.rigid_lr = 3e-2
-        settings.affine_loss_type = "mse"
+        settings.rigid_iterations = [200, 200, 200, 0]
+        settings.rigid_smoothing_sigmas = [4, 3, 2, 1]
+        settings.rigid_lr = 0.1
+        settings.affine_loss_type = "mi"
         settings.affine_mi_bins = 32
         settings.affine_scales = [12, 8, 4, 2]
-        settings.affine_iterations = [100, 100, 75, 25]
-        settings.affine_lr = 3e-3
+        settings.affine_iterations = [200, 200, 200, 0]
+        settings.affine_smoothing_sigmas = [4, 3, 2, 1]
+        settings.affine_lr = 0.1
         settings.syn_loss_type = "cc"
-        settings.syn_cc_kernel_size = 7
+        settings.syn_cc_kernel_size = 9
         settings.syn_scales = [12, 8, 4, 2, 1]
-        settings.syn_iterations = [100, 100, 75, 50, 10]
-        settings.syn_lr = 0.1
+        settings.syn_iterations = [200, 200, 200, 200, 10]
+        settings.syn_smoothing_sigmas = [4, 3, 2, 1, 0]
+        settings.syn_lr = 0.25
         settings.syn_optimizer = "SGD"
         settings.syn_optimizer_params = {"compose_n": 1}
-        settings.smooth_warp_sigma = 0.5
-        settings.smooth_grad_sigma = 1.0
+        settings.smooth_warp_sigma = 6.0
+        settings.smooth_grad_sigma = 0.1
         return settings
     if profile_name == "Debug":
         settings.loss_type = "mse"
@@ -191,6 +201,9 @@ def validate_registration_settings(settings: RegistrationSettings) -> None:
     _validate_scales_and_iterations(settings.affine_scales, settings.affine_iterations, "Affine")
     _validate_scales_and_iterations(settings.greedy_scales, settings.greedy_iterations, "Greedy")
     _validate_scales_and_iterations(settings.syn_scales, settings.syn_iterations, "SyN")
+    _validate_optional_smoothing_sigmas(settings.rigid_scales, settings.rigid_smoothing_sigmas, "Rigid")
+    _validate_optional_smoothing_sigmas(settings.affine_scales, settings.affine_smoothing_sigmas, "Affine")
+    _validate_optional_smoothing_sigmas(settings.syn_scales, settings.syn_smoothing_sigmas, "SyN")
     if float(settings.rigid_lr) <= 0:
         raise ValueError("Rigid learning rate must be positive")
     if float(settings.affine_lr) <= 0:
@@ -222,8 +235,17 @@ def _validate_scales_and_iterations(scales: List[float], iterations: List[int], 
         raise ValueError(f"{stage} scales must be positive")
     if any(scales[index] <= scales[index + 1] for index in range(len(scales) - 1)):
         raise ValueError(f"{stage} scales must be strictly decreasing")
-    if any(int(iteration) <= 0 for iteration in iterations):
-        raise ValueError(f"{stage} iterations must be positive")
+    if any(int(iteration) < 0 for iteration in iterations):
+        raise ValueError(f"{stage} iterations must be non-negative")
+
+
+def _validate_optional_smoothing_sigmas(scales: List[float], sigmas: Optional[List[float]], stage: str) -> None:
+    if sigmas is None:
+        return
+    if len(sigmas) != len(scales):
+        raise ValueError(f"{stage} smoothing sigmas must match scales")
+    if any(float(sigma) < 0 for sigma in sigmas):
+        raise ValueError(f"{stage} smoothing sigmas must be non-negative")
 
 
 def _supported_loss_type(loss_type: str) -> bool:
@@ -369,9 +391,18 @@ def run_batch_registration(
             try:
                 moving_original_image = Image.load_file(str(moving_bridge), device=settings.device)
                 moving_original_batch = BatchedImages([moving_original_image])
-                if settings.winsorize_enabled:
-                    fixed_reg_image = _winsorized_image(Image.load_file(str(fixed_bridge), device=settings.device), settings)
-                    moving_image = _winsorized_image(Image.load_file(str(moving_bridge), device=settings.device), settings)
+                if settings.winsorize_enabled or settings.histogram_matching:
+                    fixed_reg_image = Image.load_file(str(fixed_bridge), device=settings.device)
+                    moving_image = Image.load_file(str(moving_bridge), device=settings.device)
+                    lower = settings.winsorize_lower if settings.winsorize_enabled else None
+                    upper = settings.winsorize_upper if settings.winsorize_enabled else None
+                    fixed_reg_image.array, moving_image.array = preprocess_pair_tensors(
+                        fixed_reg_image.array,
+                        moving_image.array,
+                        winsorize_lower=lower,
+                        winsorize_upper=upper,
+                        histogram_matching=settings.histogram_matching,
+                    )
                     moving_batch = BatchedImages([moving_image])
                     fixed_reg_batch = BatchedImages([fixed_reg_image])
                 else:
@@ -391,6 +422,7 @@ def run_batch_registration(
                         loss_params=_loss_params(settings.rigid_loss_type, settings.rigid_mi_bins),
                         optimizer_lr=settings.rigid_lr,
                         init_translation="cof",
+                        smoothing_sigmas=settings.rigid_smoothing_sigmas,
                         progress_bar=settings.progress_bar,
                         progress_callback=reg_progress,
                     )
@@ -407,6 +439,7 @@ def run_batch_registration(
                         cc_kernel_size=settings.cc_kernel_size,
                         optimizer_lr=settings.affine_lr,
                         init_rigid=rigid.get_rigid_matrix(homogenous=False).detach(),
+                        smoothing_sigmas=settings.affine_smoothing_sigmas,
                         progress_bar=settings.progress_bar,
                         progress_callback=reg_progress,
                     )
@@ -426,6 +459,7 @@ def run_batch_registration(
                         smooth_warp_sigma=settings.smooth_warp_sigma,
                         smooth_grad_sigma=settings.smooth_grad_sigma,
                         init_affine=affine.get_affine_matrix().detach(),
+                        smoothing_sigmas=settings.syn_smoothing_sigmas,
                         progress_bar=settings.progress_bar,
                         progress_callback=reg_progress,
                     )
@@ -485,7 +519,7 @@ def run_batch_registration(
                     current_registration = reg
                     reg.optimize()
 
-                transform_path = row_output_dir / f"{_file_stem(moving_bridge)}_0Warp.nii.gz"
+                transform_path = row_output_dir / f"{_file_stem(moving_bridge)}_0Warp.nii"
                 reg.save_as_ants_transforms(str(transform_path))
                 emit(event="transform_saved", row_index=row_index, path=str(transform_path))
 
@@ -566,15 +600,7 @@ def _winsorized_image(image: Image, settings: RegistrationSettings) -> Image:
 
 
 def _winsorize_tensor(array: torch.Tensor, lower: float, upper: float, max_samples: int = 1_000_000) -> torch.Tensor:
-    sample = array.detach().float().cpu().flatten()
-    if sample.numel() > max_samples:
-        step = (sample.numel() + max_samples - 1) // max_samples
-        sample = sample[::step]
-    lo = torch.quantile(sample, float(lower)).item()
-    hi = torch.quantile(sample, float(upper)).item()
-    if hi <= lo:
-        return array
-    return torch.clamp(array, min=lo, max=hi)
+    return _shared_winsorize_tensor(array, lower, upper, max_samples=max_samples)
 
 
 def _validate_warped_output(source_batch: BatchedImages, moved: torch.Tensor) -> None:
@@ -596,7 +622,7 @@ def _validate_warped_output(source_batch: BatchedImages, moved: torch.Tensor) ->
 
 def _file_stem(path: Path) -> str:
     name = path.name
-    for suffix in (".nii.gz", ".nii", ".nrrd", ".mha", ".mhd", ".tif", ".tiff"):
+    for suffix in SUPPORTED_IMAGE_EXTENSIONS:
         if name.lower().endswith(suffix):
             return name[: -len(suffix)]
     return path.stem

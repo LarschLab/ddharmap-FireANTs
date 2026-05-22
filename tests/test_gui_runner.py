@@ -60,9 +60,9 @@ def test_run_batch_registration_warps_all_selected_inputs(tmp_path):
     )
 
     row_dir = output / "moving_bridge"
-    assert (row_dir / "moving_bridge_warped.nii.gz").exists()
-    assert (row_dir / "moving_payload_warped.nii.gz").exists()
-    assert (row_dir / "moving_bridge_0Warp.nii.gz").exists()
+    assert (row_dir / "moving_bridge_warped.tif").exists()
+    assert (row_dir / "moving_payload_warped.tif").exists()
+    assert (row_dir / "moving_bridge_0Warp.nii").exists()
     assert [event["event"] for event in events if event["event"] == "row_complete"]
     progress_events = [event for event in events if event["event"] == "registration_progress"]
     assert progress_events
@@ -107,7 +107,7 @@ def test_run_batch_registration_writes_metrics(tmp_path):
     assert len(rows) == 1
     assert rows[0]["status"] == "complete"
     assert rows[0]["device"] == "cpu"
-    assert rows[0]["warped_bridge_path"].endswith("moving_bridge_warped.nii.gz")
+    assert rows[0]["warped_bridge_path"].endswith("moving_bridge_warped.tif")
     assert rows[0]["final_mse"] != ""
     assert rows[0]["final_ncc"] != ""
 
@@ -142,8 +142,8 @@ def test_run_batch_registration_uses_configured_warped_image_extension(tmp_path)
     row_dir = output / "moving_bridge"
     warped_path = row_dir / "moving_bridge_warped.nrrd"
     assert warped_path.exists()
-    assert not (row_dir / "moving_bridge_warped.nii.gz").exists()
-    assert (row_dir / "moving_bridge_0Warp.nii.gz").exists()
+    assert not (row_dir / "moving_bridge_warped.tif").exists()
+    assert (row_dir / "moving_bridge_0Warp.nii").exists()
     with (metrics_dir / "pairs.csv").open(newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert rows[0]["warped_bridge_path"].endswith("moving_bridge_warped.nrrd")
@@ -196,11 +196,14 @@ def test_registration_profile_presets_and_validation():
     ants_like = registration_settings_for_profile("ANTs-like SyN")
     assert ants_like.pipeline == PIPELINE_ANTS_RIGID_AFFINE_SYN
     assert ants_like.winsorize_enabled
-    assert ants_like.rigid_loss_type == "mse"
-    assert ants_like.affine_loss_type == "mse"
+    assert ants_like.histogram_matching
+    assert ants_like.rigid_loss_type == "mi"
+    assert ants_like.affine_loss_type == "mi"
     assert ants_like.syn_loss_type == "cc"
+    assert ants_like.syn_cc_kernel_size == 9
     assert ants_like.syn_optimizer == "SGD"
     assert ants_like.syn_optimizer_params == {"compose_n": 1}
+    assert ants_like.syn_smoothing_sigmas == [4, 3, 2, 1, 0]
     validate_registration_settings(ants_like)
 
     debug = registration_settings_for_profile("Debug")
@@ -358,10 +361,13 @@ def test_run_batch_registration_ants_like_syn_profile_smoke(tmp_path):
     settings.device = "cpu"
     settings.rigid_scales = [1]
     settings.rigid_iterations = [1]
+    settings.rigid_smoothing_sigmas = [0]
     settings.affine_scales = [1]
     settings.affine_iterations = [1]
+    settings.affine_smoothing_sigmas = [0]
     settings.syn_scales = [1]
     settings.syn_iterations = [1]
+    settings.syn_smoothing_sigmas = [0]
     settings.rigid_loss_type = "mse"
     settings.affine_loss_type = "mse"
     settings.syn_loss_type = "mse"
@@ -377,8 +383,8 @@ def test_run_batch_registration_ants_like_syn_profile_smoke(tmp_path):
     )
 
     row_dir = output / "moving_bridge"
-    warped_path = row_dir / "moving_bridge_warped.nii.gz"
-    assert (row_dir / "moving_bridge_0Warp.nii.gz").exists()
+    warped_path = row_dir / "moving_bridge_warped.tif"
+    assert (row_dir / "moving_bridge_0Warp.nii").exists()
     assert warped_path.exists()
     warped = sitk.GetArrayFromImage(sitk.ReadImage(str(warped_path)))
     assert np.isfinite(warped).all()
@@ -432,7 +438,7 @@ def test_run_batch_registration_rejects_invalid_warped_output(tmp_path, monkeypa
             progress_callback=events.append,
         )
 
-    warped_path = output / "moving_bridge" / "moving_bridge_warped.nii.gz"
+    warped_path = output / "moving_bridge" / "moving_bridge_warped.tif"
     assert not warped_path.exists()
     assert any(event["event"] == "warp_validation_failed" for event in events)
     with (metrics_dir / "pairs.csv").open(newline="") as handle:
@@ -495,7 +501,7 @@ def test_gui_profile_fields_build_settings_offscreen(tmp_path, monkeypatch):
     assert settings.loss_type == "mse"
     assert settings.greedy_scales == [4, 2]
     assert settings.moments_perform_scaling is True
-    assert settings.output_image_extension == ".nii.gz"
+    assert settings.output_image_extension == ".tif"
     assert settings.preview_enabled
     window.output_format_combo.setCurrentText(".nrrd")
     settings = window._settings_from_profile_fields()
@@ -694,8 +700,8 @@ def test_run_batch_registration_writes_outputs_on_mps_when_available(tmp_path):
     )
 
     row_dir = output / "moving_bridge"
-    assert (row_dir / "moving_bridge_0Warp.nii.gz").exists()
-    assert (row_dir / "moving_bridge_warped.nii.gz").exists()
+    assert (row_dir / "moving_bridge_0Warp.nii").exists()
+    assert (row_dir / "moving_bridge_warped.tif").exists()
 
 
 def test_mps_grid_sample_3d_chunked_matches_cpu_when_available():

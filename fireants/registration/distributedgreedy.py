@@ -508,6 +508,6 @@ if __name__ == '__main__':
     # if rank == 0:
     #     print("Saving moved image")
     #     moved_image = FakeBatchedImages(moved_image, fixed, ignore_size_match=True)
-    #     moved_image.write_image("fmost_moved_image.nii.gz")
+    #     moved_image.write_image("fmost_moved_image.tif")
 
     parallel_state.cleanup_parallel_state()

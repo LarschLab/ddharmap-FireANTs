@@ -31,5 +31,5 @@ Use this file when work involves CLI behavior, template construction, docs examp
 ## Canonical outputs
 
 - CLI: output prefix, warped image path, transform files, and compatibility behavior.
-- Template builder: `template_*.nii.gz`, optional moved images, logs, and configured save directory.
+- Template builder: `template_*.tif`, optional moved images, logs, and configured save directory.
 - Docs/tutorials: rendered documentation pages, notebooks, and example-generated images already intentionally versioned.

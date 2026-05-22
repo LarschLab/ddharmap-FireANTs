@@ -20,3 +20,4 @@ MIN_IMG_SHARDED_SIZE = 4
 PERMITTED_ANTS_WARP_EXT = ['.nii.gz', '.nii']
 PERMITTED_ANTS_MAT_EXT = ['.mat']
 PERMITTED_ANTS_TXT_EXT = ['.txt']
+PERMITTED_IMAGE_EXT = ['.tif', '.tiff', '.nii', '.nrrd', '.mha', '.mhd', '.nii.gz']

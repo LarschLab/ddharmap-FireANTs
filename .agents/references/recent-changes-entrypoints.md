@@ -16,6 +16,30 @@ Purpose: append completed meaningful entrypoint, docs, tutorial, or script work.
 
 ## Log
 
+## 2026-05-21 - uncompressed image-output defaults
+
+- Slice goal: stop FireANTs-owned writers from defaulting to compressed NIfTI outputs after benchmarking showed `.nii.gz` save/load overhead is unacceptable.
+- Passes completed: changed GUI, CLI, ANTs-parity harness, template builder, template moved-image helpers, and one hyperparameter writer to default image outputs to `.tif`; deformable transform fields now default to uncompressed `.nii`.
+- What changed: `RegistrationSettings.output_image_extension` now defaults to `.tif`; GUI output choices no longer include `.nii.gz` while input loading still accepts it; `fireantsRegistration` writes `prefix_warped.tif` by default and `0Warp.nii` for deformable transforms; calibration/template generated images use `.tif`.
+- Rerun implications: new runs should not produce `.nii.gz` unless a low-level caller explicitly supplies that extension; existing `.nii.gz` inputs remain readable.
+- Validation performed: `python -m compileall -q fireants/gui fireants/scripts/ants_parity_calibration.py fireants/scripts/template cli/fireantsRegistration tests/test_gui_runner.py tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_gui_runner.py tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/distributed/test_image_io.py::TestFakeBatchedImages::test_write_image_preserves_3d_z_order`; `python cli/fireantsRegistration --help`.
+
+## 2026-05-21 - ANTs-parity SyN and payload calibration extension
+
+- Slice goal: carry the ANTs-parity harness from Rigid+Affine measurement into SyN and payload-channel validation.
+- Passes completed: recorded the teacher profile in harness output, added histogram matching, explicit per-stage smoothing sigmas, optional SyN execution, strict trend-gate reporting, teacher warp readability checks, and default L395 SST/Tac3b payload application.
+- What changed: `fireants.scripts.ants_parity_calibration` can now write initial/Rigid/Affine/SyN bridge outputs, affine/warp artifacts, payload outputs, payload-vs-teacher metrics, and a `strict_trend_gate` summary; `cli/fireantsRegistration` now honors `--use-histogram-matching`, `--smoothing-sigmas`, and ANTs-style MI/CC/SyN argument ordering; the GUI ANTs-like profile now uses teacher-aligned MI/CC, winsorization, histogram matching, shrink factors, and smoothing defaults.
+- Rerun implications: use the full harness for candidate quality runs, and use the documented one-iteration smoke only to verify the pipeline. One-iteration smokes are expected to fail the strict quality gate and should not be interpreted as parity.
+- Validation performed: `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; L395 reduced SyN smoke under `/tmp/fireants_ants_parity_l395_syn_smoke_20260521`; L395 payload smoke under `/tmp/fireants_ants_parity_l395_payload_smoke_20260521_b`.
+
+## 2026-05-21 - ANTs-parity Rigid+Affine calibration harness
+
+- Slice goal: make the first ANTs-parity tuning pass measurable before changing SyN or broad profile parameters.
+- Passes completed: added a FireANTs-vs-ANTs calibration harness for the L395_f11 teacher case with initial, Rigid, and Rigid+Affine stage outputs.
+- What changed: `fireants.scripts.ants_parity_calibration` now records fixed/moving/teacher geometry, finite/non-constant output checks, fixed-space proxy metrics, teacher-output similarity, runtime, device, and transform readability.
+- Rerun implications: run `python -m fireants.scripts.ants_parity_calibration` before SyN tuning; if Rigid+Affine worsens metrics, investigate global-stage semantics first.
+- Validation performed: `python -m compileall -q fireants/scripts/ants_parity_calibration.py tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_gui_runner.py`; reduced real-data L395 MPS smoke with 1 Rigid and 1 Affine iteration under `/tmp/fireants_ants_parity_l395_rigid_affine_smoke`.
+
 ## 2026-05-21 - ANTs-parity calibration roadmap
 
 - Slice goal: give future agents a structured path for reproducing robust ANTs registrations with FireANTs before optimizing for GPU speed.
@@ -43,8 +67,8 @@ Purpose: append completed meaningful entrypoint, docs, tutorial, or script work.
 ## 2026-05-18 - GUI warped format and Z-orientation diagnostics
 
 - Slice goal: make GUI warped-image output format explicit and record evidence for apparent Z reversals without auto-flipping data.
-- Passes completed: added a `RegistrationSettings.output_image_extension` option, wired a GUI `Warped` format selector, kept ANTs transform files as `.nii.gz`, and emitted stage-level `z_orientation_check` events after Moments/Affine/final deformable stages.
-- What changed: GUI warped images default to `.nii.gz` but can be written as `.nii`, `.nrrd`, `.mha`, `.mhd`, `.tif`, or `.tiff`; metrics JSONL now records direct-vs-reversed Z profile correlation and centerline moving-Z direction when available.
+- Passes completed: added a `RegistrationSettings.output_image_extension` option, wired a GUI `Warped` format selector, and emitted stage-level `z_orientation_check` events after Moments/Affine/final deformable stages. The output defaults from this entry were superseded by the 2026-05-21 uncompressed image-output change above.
+- What changed: GUI warped images became configurable; metrics JSONL records direct-vs-reversed Z profile correlation and centerline moving-Z direction when available.
 - Rerun implications: use the metrics event stream to determine whether a Z reversal is introduced by registration, output-space comparison, or viewer/export behavior; choosing non-NIfTI output affects warped images only, not saved warp fields.
 - Validation performed: `python -m compileall -q fireants/gui tests/test_gui_runner.py tests/distributed/test_image_io.py`; `python -m pytest -q tests/test_gui_runner.py`; `python -m pytest -q tests/distributed/test_image_io.py::TestFakeBatchedImages::test_write_image_preserves_3d_z_order`. Full `tests/distributed/test_image_io.py` still hits an existing NCCL/CUDA device initialization failure on this MPS-only build.
 

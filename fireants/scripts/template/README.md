@@ -163,7 +163,7 @@ verbose: True
 
 The template builder generates:
 
-🎯 **Templates**: `template_0.nii.gz`, `template_1.nii.gz`, etc.
+🎯 **Templates**: `template_0.tif`, `template_1.tif`, etc.
 
 📋 **Logs**: Detailed logging of the registration process
 
@@ -226,4 +226,3 @@ For more information about the underlying algorithms and methods, see the FireAN
 ---
 
 🎉 **Happy Template Building!** 🎉
-

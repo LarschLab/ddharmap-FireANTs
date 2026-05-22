@@ -211,7 +211,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
         rev_inv_warp_field = compositive_warp_inverse(fixed_images_for_inverse, rev_warp_field, displacement=True, scales=self.scales, iterations=self.iterations)
         if tuple(rev_inv_warp_field.shape[1:-1]) != tuple(shape[2:]):
             rev_inv_warp_field = device_aware_interpolate(
-                rev_warp_field.permute(*self.rev_warp.permute_vtoimg),
+                rev_inv_warp_field.permute(*self.rev_warp.permute_vtoimg),
                 size=shape[2:],
                 mode="trilinear",
                 align_corners=True,
@@ -219,7 +219,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
 
         # # smooth them out
         if self.smooth_warp_sigma > 0:
-            warp_gaussian = [gaussian_1d(s, truncated=2) for s in (torch.zeros(self.dims, device=fixed_arrays.device, dtype=self.dtype) + self.smooth_warp_sigma)]
+            warp_gaussian = [gaussian_1d(s, truncated=2) for s in (torch.zeros(self.dims, device=working_device, dtype=self.dtype) + self.smooth_warp_sigma)]
             fwd_warp_field = separable_filtering(fwd_warp_field.permute(*self.fwd_warp.permute_vtoimg), warp_gaussian).permute(*self.fwd_warp.permute_imgtov)
             rev_inv_warp_field = separable_filtering(rev_inv_warp_field.permute(*self.rev_warp.permute_vtoimg), warp_gaussian).permute(*self.rev_warp.permute_imgtov)
         # # compose the two warp fields
@@ -268,7 +268,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
             warp_gaussian = [gaussian_1d(s, truncated=2) for s in (torch.zeros(self.dims, device=fixed_arrays.device, dtype=self.dtype) + self.smooth_warp_sigma)]
         # multi-scale optimization
         self._emit_progress(event="stage_start", stage="SyN", total_iterations=sum(self.iterations))
-        for scale, iters in zip(self.scales, self.iterations):
+        for scale_index, (scale, iters) in enumerate(zip(self.scales, self.iterations)):
             self.convergence_monitor.reset()
             self._emit_progress(event="scale_start", stage="SyN", scale=scale, iterations=iters)
             # notify loss function of scale change if it supports it
@@ -277,12 +277,13 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
             # resize images 
             size_down = [max(int(s / scale), MIN_IMG_SIZE) for s in fixed_size]
             if self.blur and scale > 1:
-                sigmas = 0.5 * torch.tensor(
-                    [sz / szdown for sz, szdown in zip(fixed_size, size_down)],
+                gaussians = self._gaussians_for_scale(
+                    scale_index,
+                    fixed_size,
+                    size_down,
                     device=fixed_arrays.device,
                     dtype=fixed_arrays.dtype,
                 )
-                gaussians = [gaussian_1d(s, truncated=2) for s in sigmas]
                 fixed_image_down = self._downsample_image_and_mask(
                     fixed_arrays,
                     size=size_down,
@@ -290,7 +291,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
                     gaussians=gaussians,
                     align_corners=True,
                 )
-                moving_image_blur = self._smooth_image_not_mask(moving_arrays, gaussians)
+                moving_image_blur = self._smooth_image_not_mask(moving_arrays, gaussians) if gaussians is not None else moving_arrays
             else:
                 fixed_image_down = device_aware_interpolate(
                     fixed_arrays, size=size_down, mode=self.fixed_images.interpolate_mode, align_corners=True

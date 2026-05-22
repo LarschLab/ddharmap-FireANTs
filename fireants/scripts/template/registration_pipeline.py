@@ -57,7 +57,7 @@ def register_batch(
     init_moment_transl = None
 
     # create file names for moved images
-    moved_file_names = [os.path.join(args.save_dir, f"{identifier}.nii.gz") for identifier in identifiers]
+    moved_file_names = [os.path.join(args.save_dir, f"{identifier}.tif") for identifier in identifiers]
 
     if args.do_moments:
         logger.debug("Running moments registration")

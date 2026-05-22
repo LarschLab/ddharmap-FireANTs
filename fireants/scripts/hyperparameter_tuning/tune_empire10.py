@@ -180,8 +180,8 @@ def register_dataset(config):
                 moved_lung = moved_lung.detach().cpu().numpy().astype(np.float32)[0, 0]
                 moved_lung = sitk.GetImageFromArray(moved_lung)
                 moved_lung.CopyInformation(fixed_image.images[0].itk_image)
-                sitk.WriteImage(moved_lung, osp.join(out_root_dir, "{:02d}.nii.gz".format(lung_id)))
-                print("Written to {}".format(osp.join(out_root_dir, "{:02d}.nii.gz".format(lung_id))))
+                sitk.WriteImage(moved_lung, osp.join(out_root_dir, "{:02d}.tif".format(lung_id)))
+                print("Written to {}".format(osp.join(out_root_dir, "{:02d}.tif".format(lung_id))))
 
             ## we dont need the segmentations
             with grad_context():

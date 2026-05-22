@@ -16,6 +16,7 @@ Use this file when a task changes public surface, docs references, imports, or o
 - `fireants.io.image.BatchedImages`: batch owner for lists of `Image` objects used by registration.
 - `fireants.io.image.FakeBatchedImages`: lightweight batch-like wrapper for already-loaded tensors.
 - `fireants.io.image.concat`: image batching helper.
+- `fireants.io.preprocessing`: shared ANTs-style intensity preprocessing helpers for winsorization, histogram matching, and normalization.
 - `fireants.io.keypoints.Keypoints`, `BatchedKeypoints`, `compute_keypoint_distance`: keypoint representation and fidelity metrics.
 - `fireants.io.imagemask`: mask creation and image-mask concatenation helpers.
 - `fireants.io.transform.get_affine_transform_from_file`: affine transform file reader.
@@ -47,11 +48,14 @@ Use this file when a task changes public surface, docs references, imports, or o
 ## Entrypoints
 
 - `cli/fireantsRegistration`: ANTs-like command-line registration wrapper.
-- `fireants.gui.runner.RegistrationSettings`: GUI runner settings for profile-controlled bridge registration, including loss/scales/iterations, Moments scaling, Greedy optimizer state controls, metrics, and live-preview options.
+- `fireants.gui.runner.RegistrationSettings`: GUI runner settings for profile-controlled bridge registration, including loss/scales/iterations, Moments scaling, Greedy optimizer state controls, metrics, live-preview options, and `.tif` warped-image output by default.
 - `fireants.gui.runner.registration_settings_for_profile`: preset factory for GUI registration profiles (`Current Full`, `Memory Saver`, `ANTs-like SyN`, `Debug`).
 - `fireants.gui.runner.validate_registration_settings`: shared GUI profile validation for runner and PySide entrypoint controls.
 - `fireants.gui.runner.run_batch_registration`: reusable bridge-stack batch runner for GUI workflows; registers moving bridge images to one fixed bridge image, applies the final transform to selected moving-side files, emits JSONL/CSV benchmark metrics through `RegistrationSettings.metrics_dir`, and can emit GUI-only live overlay preview events.
 - `fireants.gui.app`: optional PySide6 desktop GUI entrypoint exposed as `fireants-gui`.
+- `fireants.scripts.ants_parity_calibration`: L395_f11 ANTs-teacher calibration harness for initial/Rigid/Affine/SyN stages, payload application, metrics, strict trend-gate reporting, geometry-preserving warped output extension selection, and Affine diagnostic initialization/optimizer controls.
+- `fireants.scripts.ants_parity_affine_inspect`: affine transform inspection helper that applies ANTs and FireANTs affines as-read and inverted, then scores fixed/teacher metrics.
+- `fireants.scripts.ants_parity_overnight`: orchestration-only time-budgeted campaign runner that delegates to `ants_parity_calibration`, runs Affine diagnostics before bounded SyN probes, and writes comparison CSV/JSON summaries.
 - `fireants/scripts/template/build_template.py`: template-building command entrypoint.
 - `fireants/scripts/template/registration_pipeline.py::register_batch`: per-batch template registration pipeline.
 - `fireants/scripts/template/template_helpers.py`: template output, averaging, shape averaging, and config helpers.
