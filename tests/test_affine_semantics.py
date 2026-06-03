@@ -67,6 +67,27 @@ def test_affine_init_round_trips_through_public_matrix(around_center):
     assert torch.allclose(reg.get_affine_matrix(homogenous=False), initial, atol=1e-6)
 
 
+def test_affine_init_does_not_mutate_tensor_input():
+    fixed = _make_batch(_cube(), spacing=(1.0, 1.2, 1.5), origin=(3.0, -2.0, 5.0))
+    moving = _make_batch(_cube(), spacing=(0.9, 1.1, 1.4), origin=(-4.0, 1.0, -3.0))
+    initial = _affine_tensor()
+    original_initial = initial.clone()
+
+    AffineRegistration(
+        scales=[1],
+        iterations=[0],
+        fixed_images=fixed,
+        moving_images=moving,
+        loss_type="mse",
+        optimizer="SGD",
+        optimizer_lr=0.001,
+        around_center=True,
+        init_rigid=initial,
+    )
+
+    assert torch.allclose(initial, original_initial, atol=0.0)
+
+
 @pytest.mark.parametrize("around_center", [True, False])
 def test_identity_affine_is_stable_for_center_modes(around_center):
     fixed = _make_batch(_cube(), spacing=(1.0, 1.2, 1.5), origin=(3.0, -2.0, 5.0))

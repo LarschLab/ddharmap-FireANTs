@@ -114,9 +114,9 @@ class AffineRegistration(AbstractRegistration):
             else:
                 B, D1, D2 = init_rigid.shape
                 if D1 == dims and D2 == dims+1:
-                    affine = init_rigid
+                    affine = init_rigid.clone()
                 elif D1 == dims+1 and D2 == dims+1:
-                    affine = init_rigid[:, :-1, :] + 0
+                    affine = init_rigid[:, :-1, :].clone()
                 else:
                     raise ValueError(f"init_rigid must have shape [N, {dims}, {dims+1}] or [N, {dims+1}, {dims+1}], got {init_rigid.shape}")
         else:

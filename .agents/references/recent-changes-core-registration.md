@@ -16,6 +16,14 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-06-03 - Affine shared-start update diagnostic
+
+- Slice goal: continue L395 Affine parity diagnosis from the accepted `rigid_lr005` cache without broadening SyN.
+- Passes completed: inspected Affine owner initialization/update behavior, MI sampling behavior, and first-step update size from the shared rigid start; ran direct full-vs-regular MI coarse-level diagnostics and one narrow cached-rigid harness rerun with Affine `SGD` LR `0.1`.
+- What changed: `AffineRegistration` now clones tensor `init_rigid` inputs before around-center parameter conversion, preventing in-place mutation of caller/cache tensors during shared-start diagnostics.
+- Rerun implications: the nearest mismatch is update convention/scaling around the fixed center, not transform readability or rigid-cache plumbing. A first `Adam` LR `0.1` step changes internal affine parameters by about `0.1`, which becomes a public transform jump of Frobenius `73.3` around center, while the whole ANTs affine-from-FireANTs-rigid delta is only Frobenius `10.9`. A first `SGD` LR `0.1` step is much smaller (public Frobenius `2.24`) and more teacher-like, but a 50-iteration first-level cached-rigid rerun improved fixed MSE/NCC while worsening teacher MSE (`0.024887` vs rigid `0.016161`), so Affine is still not accepted.
+- Validation performed: `python -m pytest tests/test_affine_semantics.py -q`; direct L395 diagnostics under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_direct_fullmi_clonefix_20260603_codex` and `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_direct_reg025_clonefix_20260603_codex`; narrow cached-rigid harness rerun under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_diag_sgd_lr01_50_20260603_codex`.
+
 ## 2026-06-03 - L395 stage-gated rigid cache and affine shared-start outcome
 
 - Slice goal: run the L395 ANTs-vs-FireANTs parity workflow stage-gated through accepted Rigid first, then Affine from the same cached rigid start.
