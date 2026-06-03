@@ -91,6 +91,10 @@ class AffineRegistration(AbstractRegistration):
                 init_rigid: Optional[Union[torch.Tensor, str]] = None,
                 custom_loss: nn.Module = None,
                 blur: bool = True,
+                record_diagnostics: bool = False,
+                public_step_max_frobenius: Optional[float] = None,
+                linear_lr_scale: float = 1.0,
+                translation_lr_scale: float = 1.0,
                 **kwargs
                 ) -> None:
 
@@ -100,6 +104,11 @@ class AffineRegistration(AbstractRegistration):
         device = self.device
         dims = self.dims
         self.blur = blur
+        self.record_diagnostics = bool(record_diagnostics)
+        self.update_diagnostics = []
+        self.public_step_max_frobenius = public_step_max_frobenius
+        self.linear_lr_scale = float(linear_lr_scale)
+        self.translation_lr_scale = float(translation_lr_scale)
         # first three params are so(n) variables, last three are translation
         if init_rigid is not None:
             if isinstance(init_rigid, str):
@@ -301,9 +310,38 @@ class AffineRegistration(AbstractRegistration):
                 # calculate loss function
                 loss = self.loss_fn(moved_image, fixed_image_down)
                 self._ensure_finite_tensor(loss, "Affine", scale, i + 1, "loss")
+                internal_before = self.affine.detach().clone() if self.record_diagnostics or self.public_step_max_frobenius is not None else None
+                public_before = self.get_affine_matrix(homogenous=False).detach().clone() if internal_before is not None else None
                 loss.backward()
+                if self.affine.grad is not None:
+                    if self.linear_lr_scale != 1.0:
+                        self.affine.grad[:, :self.dims, :self.dims].mul_(self.linear_lr_scale)
+                    if self.translation_lr_scale != 1.0:
+                        self.affine.grad[:, :self.dims, -1].mul_(self.translation_lr_scale)
                 self.optimizer.step()
+                if self.public_step_max_frobenius is not None:
+                    public_after = self.get_affine_matrix(homogenous=False).detach()
+                    public_delta = torch.linalg.vector_norm((public_after - public_before).float()).item()
+                    max_step = float(self.public_step_max_frobenius)
+                    if public_delta > max_step and public_delta > 0.0:
+                        ratio = max_step / public_delta
+                        with torch.no_grad():
+                            self.affine.copy_(internal_before + (self.affine.detach() - internal_before) * ratio)
                 self._ensure_finite_tensor(self.affine, "Affine", scale, i + 1, "affine parameters")
+                if self.record_diagnostics:
+                    public_after = self.get_affine_matrix(homogenous=False).detach()
+                    internal_after = self.affine.detach().clone()
+                    self.update_diagnostics.append(
+                        {
+                            "scale": float(scale),
+                            "iteration": int(i + 1),
+                            "loss": float(loss.item()),
+                            "internal_delta_frobenius": float(torch.linalg.vector_norm((internal_after - internal_before).float()).item()),
+                            "internal_delta_max_abs": float((internal_after - internal_before).float().abs().max().item()),
+                            "public_delta_frobenius": float(torch.linalg.vector_norm((public_after - public_before).float()).item()),
+                            "public_delta_max_abs": float((public_after - public_before).float().abs().max().item()),
+                        }
+                    )
                 # check for convergence
                 cur_loss = loss.item()
                 if self.convergence_monitor.converged(cur_loss):

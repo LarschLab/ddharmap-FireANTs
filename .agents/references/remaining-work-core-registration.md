@@ -17,6 +17,15 @@ Purpose: track unresolved actionable core registration work.
 
 ## Open items
 
+## 2026-06-03 - Affine acceptance follow-up after cached-rigid discovery
+
+- Status: A focused cached-rigid discovery pass found an accepted L395 FireANTs Affine profile without SyN: `Adam`, LR `0.0005`, center-off, MI regular sampling `0.25`, bins `32`, scalar scales `[12,8,4,2]`, iterations `[200,200,200,0]`, smoothing sigmas `[4,3,2,1]`, from accepted `rigid_lr005`.
+- What remains broken: Affine update semantics are not fully explained. Center-off low-LR candidates are clearly stronger than center-on from the shared rigid start, but the best 25-step candidate (`Adam` LR `0.001`, full MI) drifted on the full schedule. The accepted full profile improves over rigid and nearly matches the ANTs affine-from-rigid teacher MSE, but it still trails the ANTs affine-from-rigid MSE `0.014913` by a small margin (`0.015055`).
+- Remaining in-slice work: Convert the accepted profile into the calibration/overnight profile path only after deciding whether center-off should become a named Affine parity mode or remain an experimental override. Investigate why full schedule loss can continue while teacher metrics drift for higher center-off LR, and whether a stage stop/trust region should promote the 25-step basin without over-optimizing.
+- Next likely breakpoint: Run one narrow follow-up around `center_off + Adam + regular 0.25` with LR bracket `0.0003,0.0005,0.0007`, possibly 25/50/100/200 first-level stops or public-step/teacherless trend gates. Keep SyN disabled until this global profile is wired and accepted in the standard harness path.
+- Blocking context: FireANTs registration currently uses scalar multi-resolution scales, so ANTs anisotropic shrink factors remain documented but not implemented in this pass. The discovery run documented this explicitly in `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_discovery_20260603_codex/summary.json`.
+- Validation or rerun needed: Re-run `python -m fireants.scripts.ants_parity_affine_discovery --promote-limit 3 --device cpu --torch-threads 4` only if owner semantics change. For a standard calibration confirmation, run `ants_parity_calibration` from the accepted rigid cache with `--affine-optimizer Adam --affine-lr 0.0005 --no-affine-around-center --mi-sampling-strategy regular --mi-sampling-fraction 0.25 --no-include-syn`.
+
 ## 2026-06-03 - Affine shared-start semantics after accepted rigid cache
 
 - Status: L395 stage-gated parity completed through Rigid and Affine from a shared accepted rigid start. FireANTs `rigid_lr005` is accepted for reuse and cached under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_stage_gated_l395_20260603_104153/rigid_cache/rigid_lr005`. A follow-up owner-layer pass fixed Affine tensor-init mutation and isolated the next mismatch to update scaling/convention around center.

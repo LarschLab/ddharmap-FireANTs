@@ -16,6 +16,14 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-06-03 - Cached-rigid L395 Affine discovery harness
+
+- Slice goal: systematically rank Affine update conventions from the accepted L395 `rigid_lr005` cache without broadening SyN.
+- Passes completed: added opt-in Affine owner update diagnostics and public-step bounding hooks; added `fireants.scripts.ants_parity_affine_discovery`; ran 56 cached-rigid Affine candidates through 1/5/25-step gates and promoted only three full Affine schedules.
+- What changed: `AffineRegistration` can now record internal/public per-step deltas, first/last loss movement, and optional public Frobenius step caps plus linear/translation gradient scaling for calibration experiments. The discovery harness always starts from `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_stage_gated_l395_20260603_104153/rigid_cache/rigid_lr005`, compares against the ANTs affine-from-FireANTs-rigid transform, explores SGD/Adam, center-on/off, full vs regular MI sampling, bounded public steps, and linear/translation scaling, and writes `candidate_diagnostics.csv/json` plus promoted outputs.
+- Rerun implications: the best accepted full Affine profile from this pass is `Adam`, LR `0.0005`, `center_off`, MI regular sampling `0.25`, bins `32`, scalar scales `[12,8,4,2]`, iterations `[200,200,200,0]`, smoothing sigmas `[4,3,2,1]`, from the accepted rigid cache. It improved from rigid teacher MSE `0.016161` to `0.015055`, teacher MAE `0.032506`, teacher NCC `0.787372`, fixed MSE `0.067296`, fixed MAE `0.168010`, fixed NCC `0.227269`; promoted output is under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_discovery_20260603_codex/promoted/adam_lr0.0005_center_off_mi_regular0.25`. Short-run center-off Adam LR `0.001` reached teacher MSE `0.014271` at 25 steps but drifted to `0.018648` on the full schedule, so promote short-run winners cautiously.
+- Validation performed: `python -m py_compile fireants/registration/affine.py fireants/scripts/ants_parity_affine_discovery.py tests/test_affine_semantics.py tests/test_ants_parity_calibration.py`; `python -m pytest tests/test_affine_semantics.py -q`; `python -m pytest tests/test_ants_parity_calibration.py -q`; L395 discovery run under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_affine_discovery_20260603_codex`.
+
 ## 2026-06-03 - Affine shared-start update diagnostic
 
 - Slice goal: continue L395 Affine parity diagnosis from the accepted `rigid_lr005` cache without broadening SyN.
