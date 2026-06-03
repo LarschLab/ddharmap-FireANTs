@@ -16,6 +16,14 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-06-03 - L395 rigid-affine practical timing and quality comparison
+
+- Slice goal: decide whether FireANTs/MPS is worth using for the L395 rigid+affine section when compared against an ANTs rigid+affine baseline, without broadening SyN and without using inter-stage warped images as Affine inputs.
+- Passes completed: rescored the old saved MPS rigid output; reran the accepted FireANTs rigid profile on MPS; ran a hybrid `ANTs rigid -> FireANTs MPS Affine` using the best discovered FireANTs Affine profile; ran the missing `ANTs rigid -> ANTs Affine` comparison initialized from the saved ANTs rigid transform.
+- What changed: no package code changed. New comparison outputs live under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_rigid_mps_lr005_20260603_codex`, `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_ants_rigid_mps_affine_lr0005_20260603_codex`, and `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_ants_rigid_ants_affine_20260603_codex`. A timing oversight table/plot also lives under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_timing_oversight_20260603_codex`.
+- Rerun implications: for L395 rigid+affine, ANTs is the practical winner. `ANTs rigid + ANTs Affine` took about `70.5s` total (`13.5s` rigid + `57.0s` affine) and scored MSE/NCC versus the ANTs reference `0.011108/0.840582`. `ANTs rigid + FireANTs MPS Affine` was faster at about `44.9s` (`13.5s` rigid + `31.4s` affine) but lower quality (`0.012977/0.815558`). FireANTs MPS rigid with the accepted LR `0.005` profile reproduced CPU quality (`0.016153/0.760780` vs CPU `0.016161/0.760825`) in `46.9s`, but ANTs rigid remained both faster and slightly closer to the ANTs reference. FireANTs-only rigid+affine is not competitive for this section.
+- Validation performed: output geometry/finite/non-constant checks passed through calibration metric helpers; metrics were written to `metrics.csv/json` in each run directory. `ANTs rigid -> ANTs Affine` used `/Users/ddharmap/ANTs/antsInstallExample/install/bin/antsRegistration` version `2.6.2.post5-g0fc81b7`, single precision, MI bins `32`, regular sampling `0.25`, shrink factors `12x8x4x2`, smoothing sigmas `4x3x2x1vox`, and no SyN.
+
 ## 2026-06-03 - Cached-rigid L395 Affine discovery harness
 
 - Slice goal: systematically rank Affine update conventions from the accepted L395 `rigid_lr005` cache without broadening SyN.

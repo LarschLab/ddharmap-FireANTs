@@ -17,6 +17,15 @@ Purpose: track unresolved actionable core registration work.
 
 ## Open items
 
+## 2026-06-03 - L395 rigid-affine practical pipeline decision
+
+- Status: Practical timing/quality comparison now favors ANTs for the rigid+affine section. The clean `ANTs rigid -> ANTs Affine` run scored MSE/NCC versus the ANTs reference `0.011108/0.840582` in about `70.5s` total. The best FireANTs-containing hybrid, `ANTs rigid -> FireANTs MPS Affine`, scored `0.012977/0.815558` in about `44.9s`; it is faster but sacrifices measurable quality. FireANTs MPS rigid with the accepted profile reproduced CPU quality but still trailed ANTs rigid on speed and ANTs-reference similarity.
+- What remains broken: FireANTs rigid/affine is not a compelling practical replacement for ANTs rigid/affine on L395. FireANTs Affine can discover useful transforms, and MPS can accelerate the accepted profile, but the quality/speed tradeoff does not justify switching the GUI or production rigid+affine section away from ANTs for this case.
+- Remaining in-slice work: Treat FireANTs Affine owner diagnostics as research/semantic cleanup rather than a pipeline blocker. Do not spend more calibration cycles trying to make FireANTs rigid+affine win for L395 unless a new constraint appears, such as batch throughput where the quality loss is accepted or a GPU/fused-op path changes the runtime profile.
+- Next likely breakpoint: If the pipeline needs practical registration now, wire or preserve ANTs rigid+affine as the recommended global-stage path, then evaluate downstream payload/SyN behavior from that global transform. Revisit FireANTs rigid/affine only after a new owner-layer semantic fix, fused-op acceleration, or a different dataset changes the tradeoff.
+- Blocking context: The comparison deliberately used transform initialization rather than inter-stage warped images for Affine inputs. SyN was not broadened. Existing ANTs binaries are under `/Users/ddharmap/ANTs/antsInstallExample/install/bin`.
+- Validation or rerun needed: Use run artifacts under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_ants_rigid_ants_affine_20260603_codex`, `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_ants_rigid_mps_affine_lr0005_20260603_codex`, `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_l395_rigid_mps_lr005_20260603_codex`, and `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_timing_oversight_20260603_codex` for handoff. Rerun only if ANTs version, input preprocessing, or FireANTs owner semantics change.
+
 ## 2026-06-03 - Affine acceptance follow-up after cached-rigid discovery
 
 - Status: A focused cached-rigid discovery pass found an accepted L395 FireANTs Affine profile without SyN: `Adam`, LR `0.0005`, center-off, MI regular sampling `0.25`, bins `32`, scalar scales `[12,8,4,2]`, iterations `[200,200,200,0]`, smoothing sigmas `[4,3,2,1]`, from accepted `rigid_lr005`.
