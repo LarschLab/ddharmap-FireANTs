@@ -16,6 +16,14 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-06-03 - L395 stage-gated rigid cache and affine shared-start outcome
+
+- Slice goal: run the L395 ANTs-vs-FireANTs parity workflow stage-gated through accepted Rigid first, then Affine from the same cached rigid start.
+- Passes completed: extended the calibration harness so Rigid stages and caches include a readable `rigid_0GenericAffine.mat` plus command provenance; rebuilt the accepted FireANTs `rigid_lr005` cache; ran ANTs rigid-only, ANTs affine-only initialized from the accepted FireANTs rigid transform, FireANTs default Affine from cache, and FireANTs bounded SGD Affine from cache.
+- What changed: `ants_parity_calibration` cache writes now include `rigid_0GenericAffine.mat`; cache reads copy that transform into downstream output directories; `metrics.json` includes serializable command provenance. Added `.agents/references/ants-parity-stage-gated-report-2026-06-03.md`.
+- Rerun implications: use `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_stage_gated_l395_20260603_104153/rigid_cache/rigid_lr005` as the reusable accepted rigid cache for affine diagnosis. Rigid is accepted for reuse; Affine is not accepted as ANTs parity. ANTs improves slightly from the FireANTs rigid start, FireANTs default Affine diverges, and FireANTs low-LR SGD mostly preserves Rigid rather than discovering the ANTs affine update.
+- Validation performed: `python -m py_compile fireants/scripts/ants_parity_calibration.py tests/test_ants_parity_calibration.py`; `python -m pytest -q tests/test_ants_parity_calibration.py`; L395 CPU stage-gated runs under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_stage_gated_l395_20260603_104153`; aggregate comparison written to `stage_gated_summary.json` and `stage_gated_summary.csv`.
+
 ## 2026-05-22 - targeted affine v3 ANTs parity campaign
 
 - Slice goal: spend the 6-hour L395 execution window on focused Affine semantics diagnostics before any broader SyN tuning.

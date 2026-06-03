@@ -9,6 +9,8 @@ Purpose: summarize the L395 ANTs-teacher calibration evidence collected so far, 
 - Device focus: CPU for reliable long runs. MPS was tested but full SyN exceeded available MPS memory.
 - Primary metrics: fixed-space MAE/MSE/NCC and teacher-space MAE/MSE/NCC. Lower MAE/MSE is better; higher NCC is better.
 
+Update: the newer stage-gated rigid/affine checkpoint is summarized in `.agents/references/ants-parity-stage-gated-report-2026-06-03.md`. That run accepts the FireANTs `rigid_lr005` cache for reuse and confirms Affine remains the first non-accepted stage from a shared rigid start.
+
 ## Harness and Validation
 
 The calibration harness was extended with:

@@ -98,6 +98,7 @@ def test_run_calibration_tiny_cpu_smoke(tmp_path):
 
     assert (output / "initial_resampled_moving.nii.gz").exists()
     assert (output / "rigid_moving_warped.nii.gz").exists()
+    assert (output / "rigid_0GenericAffine.mat").exists()
     assert (output / "rigid_affine_moving_warped.nii.gz").exists()
     assert (output / "rigid_affine_0GenericAffine.mat").exists()
     assert (output / "metrics.json").exists()
@@ -105,6 +106,7 @@ def test_run_calibration_tiny_cpu_smoke(tmp_path):
     assert summary["teacher_affine_readable"] is True
     assert summary["teacher_profile"]["stage_order"] == ["Rigid", "Affine", "SyN"]
     assert summary["rigid_cache_dir"] == ""
+    assert summary["command_provenance"]["module"] == "fireants.scripts.ants_parity_calibration"
     assert "affine_diagnostics" in summary
     assert summary["affine_diagnostics"]["delta_final_vs_teacher"]["frobenius"] >= 0.0
     assert summary["strict_trend_gate"]["checks"]
@@ -280,14 +282,18 @@ def test_rigid_cache_write_and_read_skips_rigid_stage(tmp_path):
     )
 
     prewarm = calibration.run_calibration(Namespace(**base_args, output_dir=tmp_path / "prewarm", stop_after_rigid=True))
+    (cache_dir / "rigid_0GenericAffine.mat").unlink()
     cached = calibration.run_calibration(Namespace(**base_args, output_dir=tmp_path / "cached", stop_after_rigid=False))
 
     assert (cache_dir / "rigid_matrix.pt").exists()
+    assert (cache_dir / "rigid_0GenericAffine.mat").exists()
     assert [stage["stage"] for stage in prewarm["stages"]] == ["initial", "rigid"]
     assert [stage["stage"] for stage in cached["stages"]] == ["initial", "rigid", "rigid_affine"]
     assert cached["stages"][1]["seconds"] == pytest.approx(0.0)
+    assert cached["stages"][1]["transform_readable"] is True
     assert cached["stages"][1]["metrics_vs_teacher"] == prewarm["stages"][1]["metrics_vs_teacher"]
     assert (tmp_path / "cached" / "rigid_moving_warped.nii.gz").exists()
+    assert (tmp_path / "cached" / "rigid_0GenericAffine.mat").exists()
 
 
 def test_syn_diagnostics_present_on_tiny_data(tmp_path):

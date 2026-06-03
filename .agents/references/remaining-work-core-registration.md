@@ -17,6 +17,15 @@ Purpose: track unresolved actionable core registration work.
 
 ## Open items
 
+## 2026-06-03 - Affine shared-start semantics after accepted rigid cache
+
+- Status: L395 stage-gated parity completed through Rigid and Affine from a shared accepted rigid start. FireANTs `rigid_lr005` is accepted for reuse and cached under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_stage_gated_l395_20260603_104153/rigid_cache/rigid_lr005`.
+- What remains broken: Affine parity is still not accepted. From the same FireANTs rigid start, ANTs affine improves teacher MSE from FireANTs rigid `0.016161` to `0.014913`, while FireANTs default Affine degrades to teacher MSE `0.108285`. FireANTs bounded SGD LR `0.0015` remains stable at teacher MSE `0.016091` but mostly preserves the rigid result and still fails the strict trend gate because fixed MSE/MAE worsen slightly.
+- Remaining in-slice work: Inspect Affine owner update semantics from the shared start: parameter update convention, around-center/center convention, composition order, and MI sampling/gradient behavior. FireANTs affine initial matrix matches the cache rigid matrix within about `2.2e-5` Frobenius, so initialization plumbing is probably not the primary fault.
+- Next likely breakpoint: Compare the first FireANTs Affine gradient/update direction against ANTs affine's first effective update from the accepted rigid `.mat`, or build a focused finite-difference MI/update diagnostic around the accepted rigid matrix.
+- Blocking context: SyN remains intentionally out of scope. The current evidence says global Affine discovery is the first blocker; broader SyN tuning would hide the owner-layer mismatch.
+- Validation or rerun needed: Use `.agents/references/ants-parity-stage-gated-report-2026-06-03.md` and `stage_gated_summary.json` from the run root for the baseline. Rerun only narrow affine diagnostics from the accepted cache unless cache settings change.
+
 ## 2026-05-22 - Affine center/update semantics after v3 campaign
 
 - Status: `targeted-affine-v3` completed enough of the L395 campaign to sharpen the Affine blocker and confirm SyN remains a no-op. Focused synthetic Affine semantics tests pass, so the likely bug is not the basic around-center round trip or metadata composition tested there.

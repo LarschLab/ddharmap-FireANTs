@@ -93,7 +93,13 @@ python -m fireants.scripts.ants_parity_overnight \
   --campaign-profile targeted-affine-v2
 ```
 
-This profile prewarms two Rigid caches, runs a narrow non-teacher Affine grid with teacher anchors, promotes the top non-teacher bounded candidates to full Affine schedules, then launches only six SyN diagnostics. `ants_parity_calibration` also supports `--rigid-cache-dir` and `--stop-after-rigid`; candidate `metrics.json` includes Affine matrix diagnostics and SyN warp/loss diagnostics.
+This profile prewarms two Rigid caches, runs a narrow non-teacher Affine grid with teacher anchors, promotes the top non-teacher bounded candidates to full Affine schedules, then launches only six SyN diagnostics. `ants_parity_calibration` also supports `--rigid-cache-dir` and `--stop-after-rigid`; candidate `metrics.json` includes command provenance, Affine matrix diagnostics, and SyN warp/loss diagnostics. Rigid caches include `rigid_0GenericAffine.mat`, `rigid_matrix.pt`, `rigid_moving_warped<extension>`, `rigid_config.json`, and `rigid_stage.json`.
+
+The latest stage-gated L395 rigid/affine report is:
+
+```text
+.agents/references/ants-parity-stage-gated-report-2026-06-03.md
+```
 
 For quick pipeline checks without waiting for a full calibration:
 

@@ -189,6 +189,7 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
     )
 
     rigid_path = output_dir / f"rigid_moving_warped{warped_extension}"
+    rigid_transform_path = output_dir / "rigid_0GenericAffine.mat"
     rigid_config = rigid_cache_config(
         args,
         fixed_path,
@@ -223,9 +224,18 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
         with torch.no_grad():
             rigid_moved = rigid.evaluate(fixed_reg_batch, moving_batch)
         write_fixed_space_image(rigid_moved, fixed_batch, rigid_path)
-        rigid_stage = summarize_stage("rigid", rigid_seconds, rigid_moved, fixed_batch, teacher_batch, rigid_path, None)
+        rigid.save_as_ants_transforms(str(rigid_transform_path))
+        rigid_stage = summarize_stage(
+            "rigid",
+            rigid_seconds,
+            rigid_moved,
+            fixed_batch,
+            teacher_batch,
+            rigid_path,
+            rigid_transform_path,
+        )
         if rigid_cache_dir is not None:
-            write_rigid_cache(rigid_cache_dir, rigid_config, rigid_matrix, rigid_stage, rigid_path)
+            write_rigid_cache(rigid_cache_dir, rigid_config, rigid_matrix, rigid_stage, rigid_path, rigid_transform_path)
     else:
         rigid_matrix, rigid_stage = cached_rigid
     stages.append(rigid_stage)
@@ -477,6 +487,7 @@ def load_rigid_cache(
     config_path = cache_dir / "rigid_config.json"
     matrix_path = cache_dir / "rigid_matrix.pt"
     stage_path = cache_dir / "rigid_stage.json"
+    transform_path = cache_dir / "rigid_0GenericAffine.mat"
     warped_path = cache_dir / f"rigid_moving_warped{expected_config['warped_extension']}"
     existing = [path.exists() for path in (config_path, matrix_path, stage_path, warped_path)]
     if not any(existing):
@@ -487,15 +498,20 @@ def load_rigid_cache(
     if cached_config != expected_config:
         raise ValueError(f"Rigid cache config mismatch under {cache_dir}")
 
-    output_rigid_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(warped_path, output_rigid_path)
     matrix = torch.load(matrix_path, map_location=device).detach()
+    if not transform_path.exists():
+        write_affine_tensor_transform(matrix, transform_path)
+
+    output_rigid_path.parent.mkdir(parents=True, exist_ok=True)
+    output_transform_path = output_rigid_path.parent / transform_path.name
+    shutil.copyfile(warped_path, output_rigid_path)
+    shutil.copyfile(transform_path, output_transform_path)
     stage_data = json.loads(stage_path.read_text(encoding="utf-8"))
     stage = StageResult(
         stage="rigid",
         seconds=0.0,
         warped_path=output_rigid_path,
-        transform_path=None,
+        transform_path=output_transform_path,
         finite=bool(stage_data["finite"]),
         non_constant=bool(stage_data["non_constant"]),
         geometry_matches_fixed=image_geometry_matches(output_rigid_path, fixed_batch),
@@ -511,14 +527,30 @@ def write_rigid_cache(
     rigid_matrix: torch.Tensor,
     rigid_stage: StageResult,
     rigid_path: Path,
+    rigid_transform_path: Path,
 ) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / "rigid_config.json").write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     torch.save(rigid_matrix.detach().cpu(), cache_dir / "rigid_matrix.pt")
     stage_data = stage_to_dict(rigid_stage)
     stage_data["warped_path"] = str(cache_dir / f"rigid_moving_warped{config['warped_extension']}")
+    stage_data["transform_path"] = str(cache_dir / "rigid_0GenericAffine.mat")
     (cache_dir / "rigid_stage.json").write_text(json.dumps(stage_data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     shutil.copyfile(rigid_path, cache_dir / f"rigid_moving_warped{config['warped_extension']}")
+    shutil.copyfile(rigid_transform_path, cache_dir / "rigid_0GenericAffine.mat")
+
+
+def write_affine_tensor_transform(matrix: torch.Tensor, path: Path) -> None:
+    matrix = matrix.detach().cpu()
+    if matrix.ndim == 3:
+        matrix = matrix[0]
+    dims = int(matrix.shape[0])
+    transform = sitk.AffineTransform(dims)
+    transform.SetMatrix(matrix[:, :dims].flatten().double().tolist())
+    transform.SetTranslation(matrix[:, -1].flatten().double().tolist())
+    transform.SetFixedParameters([0.0] * dims)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sitk.WriteTransform(transform, str(path))
 
 
 def affine_init_from_args(args: argparse.Namespace, rigid_matrix: torch.Tensor, fixed_batch: BatchedImages) -> Any:
@@ -673,6 +705,7 @@ def build_summary(
         "teacher_affine_readable": transform_readable(Path(args.teacher_affine)),
         "teacher_warp_path": str(args.teacher_warp),
         "teacher_warp_readable": transform_readable(Path(args.teacher_warp)),
+        "command_provenance": command_provenance(args),
         "device": device,
         "warped_extension": warped_extension,
         "winsorize": [winsor_lower, winsor_upper],
@@ -729,6 +762,24 @@ def build_summary(
     if syn_diagnostics is not None:
         summary["syn_diagnostics"] = syn_diagnostics
     return summary
+
+
+def command_provenance(args: argparse.Namespace) -> Dict[str, Any]:
+    return {
+        "module": "fireants.scripts.ants_parity_calibration",
+        "command": "python -m fireants.scripts.ants_parity_calibration",
+        "args": {key: stringify_arg_value(value) for key, value in sorted(vars(args).items())},
+    }
+
+
+def stringify_arg_value(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, list):
+        return [stringify_arg_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [stringify_arg_value(item) for item in value]
+    return value
 
 
 def summarize_affine_diagnostics(initial: torch.Tensor, final: torch.Tensor, teacher: torch.Tensor) -> Dict[str, Any]:
