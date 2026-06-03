@@ -17,6 +17,15 @@ Purpose: track unresolved actionable core registration work.
 
 ## Open items
 
+## 2026-05-22 - Affine center/update semantics after v3 campaign
+
+- Status: `targeted-affine-v3` completed enough of the L395 campaign to sharpen the Affine blocker and confirm SyN remains a no-op. Focused synthetic Affine semantics tests pass, so the likely bug is not the basic around-center round trip or metadata composition tested there.
+- What remains broken: FireANTs still discovers better teacher similarity with center-off non-teacher profiles that fail the strict trend gate, while the best strict non-teacher profile remains center-on low-LR SGD and trails teacher anchors. Best strict non-teacher v3: teacher MSE `0.014345923`, fixed MSE `0.067756504`. Best non-teacher by teacher MSE: teacher MSE `0.012713641`, fixed MSE `0.067675367`, strict-fail. Teacher anchors still reach about `0.01023-0.01120`.
+- Remaining in-slice work: Compare the best strict center-on SGD output against the best center-off Adam/SGD teacher-MSE outputs and teacher anchors. Inspect why the strict gate fails despite fixed MSE improving for some center-off candidates; check stage-gate NCC/MAE behavior, center coordinate convention, parameter update convention, and MI gradient behavior around center-off updates.
+- Next likely breakpoint: Explain why `rigid_lr005 + init_rigid + center_off + Adam lr0.0002 medium` gets much closer to the teacher than strict center-on SGD, but still fails the strict gate; decide whether the strict gate is exposing a real fixed-space regression or an overly coarse proxy conflict for this dataset.
+- Blocking context: The completed v3 run has duplicate full-followup rows because bounded and medium follow-ups originally collapsed to the same output name; the runner code is fixed for future runs, but interpret the completed v3 full-followup counts with that caveat. Full-quality MPS SyN remains memory-risky; CPU SyN diagnostics are slow and metric no-ops.
+- Validation or rerun needed: Rerun a smaller follow-up after the naming fix only if full-followup diversity is needed. Do not broaden SyN before inspecting SyN gradient/update scaling; six v3 SyN diagnostics had warp L2 around `0.00195-0.00236` and teacher-MSE deltas around `1e-8`.
+
 ## 2026-05-21 - L395 full-quality ANTs parity calibration
 
 - Status: Full-quality gate executed far enough to identify the first semantic blocker. Rigid passes the strict trend check, canonical Affine fails, cached-rigid targeted Affine found two strict-gate non-teacher passes, and targeted SyN diagnostics remain metric no-ops.

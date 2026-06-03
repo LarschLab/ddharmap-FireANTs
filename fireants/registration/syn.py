@@ -96,7 +96,9 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
                 warp_reg: Optional[Union[Callable, nn.Module]] = None,
                 displacement_reg: Optional[Union[Callable, nn.Module]] = None,
                 blur: bool = True,
-                custom_loss: nn.Module = None, **kwargs) -> None:
+                custom_loss: nn.Module = None,
+                record_diagnostics: bool = False,
+                **kwargs) -> None:
         # initialize abstract registration
         # nn.Module.__init__(self)
         super().__init__(scales=scales, iterations=iterations, fixed_images=fixed_images, moving_images=moving_images, reduction=reduction,
@@ -109,6 +111,8 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
         # specify regularizations
         self.warp_reg = warp_reg
         self.displacement_reg = displacement_reg
+        self.record_diagnostics = bool(record_diagnostics)
+        self.update_diagnostics = []
 
 
         if deformation_type == 'geodesic':
@@ -339,11 +343,42 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
                 # backward
                 self._ensure_finite_tensor(loss, "SyN", scale, i + 1, "loss")
                 loss.backward()
+                diagnostic_before = None
+                if self.record_diagnostics:
+                    diagnostic_before = {
+                        "scale": float(scale),
+                        "iteration": int(i + 1),
+                        "loss": float((loss.detach() / scale_factor).cpu().item()),
+                        "forward_grad_l2": float(torch.linalg.vector_norm(self.fwd_warp.warp.grad.detach().float()).cpu().item())
+                        if self.fwd_warp.warp.grad is not None
+                        else 0.0,
+                        "reverse_grad_l2": float(torch.linalg.vector_norm(self.rev_warp.warp.grad.detach().float()).cpu().item())
+                        if self.rev_warp.warp.grad is not None
+                        else 0.0,
+                        "forward_warp_l2_before": float(torch.linalg.vector_norm(self.fwd_warp.warp.detach().float()).cpu().item()),
+                        "reverse_warp_l2_before": float(torch.linalg.vector_norm(self.rev_warp.warp.detach().float()).cpu().item()),
+                        "forward_warp_before": self.fwd_warp.warp.detach().clone(),
+                        "reverse_warp_before": self.rev_warp.warp.detach().clone(),
+                    }
                 if self.progress_bar:
                     pbar.set_description("scale: {}, iter: {}/{}, loss: {:4f}".format(scale, i, iters, loss.item()/scale_factor))
                 # optimize the deformations
                 self.fwd_warp.step(loss)
                 self.rev_warp.step(loss)
+                if diagnostic_before is not None:
+                    fwd_before = diagnostic_before.pop("forward_warp_before")
+                    rev_before = diagnostic_before.pop("reverse_warp_before")
+                    fwd_after = self.fwd_warp.warp.detach()
+                    rev_after = self.rev_warp.warp.detach()
+                    diagnostic_before.update(
+                        {
+                            "forward_update_l2": float(torch.linalg.vector_norm((fwd_after - fwd_before).float()).cpu().item()),
+                            "reverse_update_l2": float(torch.linalg.vector_norm((rev_after - rev_before).float()).cpu().item()),
+                            "forward_warp_l2_after": float(torch.linalg.vector_norm(fwd_after.float()).cpu().item()),
+                            "reverse_warp_l2_after": float(torch.linalg.vector_norm(rev_after.float()).cpu().item()),
+                        }
+                    )
+                    self.update_diagnostics.append(diagnostic_before)
                 self._ensure_finite_tensor(self.fwd_warp.get_warp(), "SyN", scale, i + 1, "forward warp")
                 self._ensure_finite_tensor(self.rev_warp.get_warp(), "SyN", scale, i + 1, "reverse warp")
                 cur_loss = loss.item()

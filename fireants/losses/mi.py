@@ -66,6 +66,8 @@ class GlobalMutualInformationLoss(nn.Module):
         smooth_dr: float = 1e-7,
         masked: bool = False,
         mask_mode: str = DEFAULT_MASK_MODE,
+        sampling_fraction: float = 1.0,
+        sampling_strategy: str = "none",
     ) -> None:
         """
         Args:
@@ -121,6 +123,27 @@ class GlobalMutualInformationLoss(nn.Module):
 
         self.smooth_nr = float(smooth_nr)
         self.smooth_dr = float(smooth_dr)
+        if not 0.0 < float(sampling_fraction) <= 1.0:
+            raise ValueError("sampling_fraction must satisfy 0 < sampling_fraction <= 1")
+        if sampling_strategy not in {"none", "regular"}:
+            raise ValueError("sampling_strategy must be one of 'none' or 'regular'")
+        self.sampling_fraction = float(sampling_fraction)
+        self.sampling_strategy = sampling_strategy
+
+    def _sample_regular(self, tensor: torch.Tensor) -> torch.Tensor:
+        if self.sampling_strategy == "none" or self.sampling_fraction >= 1.0:
+            return tensor
+        sample_count = max(1, int(tensor.shape[-1] * self.sampling_fraction))
+        if sample_count >= tensor.shape[-1]:
+            return tensor
+        indices = torch.linspace(
+            0,
+            tensor.shape[-1] - 1,
+            steps=sample_count,
+            device=tensor.device,
+            dtype=torch.float32,
+        ).round().long()
+        return tensor.index_select(-1, indices)
 
     def parzen_windowing(
         self, pred: torch.Tensor, target: torch.Tensor
@@ -250,6 +273,11 @@ class GlobalMutualInformationLoss(nn.Module):
             ValueError: When ``self.reduction`` is not one of ["mean", "sum", "none"].
         """
         num_channels = pred.shape[1]
+        if pred.ndim > 3:
+            pred = pred.flatten(2)
+            target = target.flatten(2)
+        pred = self._sample_regular(pred)
+        target = self._sample_regular(target)
         mivals = []
         for i in range(num_channels):
             mivals.append(self.forward_util_singlechannel(pred[:, i:i+1], target[:, i:i+1]))

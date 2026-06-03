@@ -218,6 +218,56 @@ SyN diagnostics:
 
 Conclusion: cached Rigid reuse worked and reduced Affine candidate runtime to roughly 1.1 minutes on average. The targeted grid found two strict-gate non-teacher Affine passes, both from the `rigid_lr005` seed, rigid initialization, center-on, SGD, and very low LR. The best non-teacher teacher-MSE profiles were center-off and slightly stronger by teacher MSE, but failed the strict trend gate. Teacher anchors remain much closer to the ANTs teacher than discovered non-teacher Affine, so FireANTs can preserve the teacher transform but still does not reliably discover it. The SyN diagnostics confirm the earlier no-op finding: warp L2 is about 0.002 and metric deltas are numerical noise.
 
+### Targeted Affine v3 6-hour execution campaign
+
+Path:
+`/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_targeted_affine_v3_20260522_110532/comparison.csv`
+
+Campaign configuration:
+
+- Device: CPU.
+- Workers: 2.
+- Warped output extension: `.nii.gz`.
+- Rows completed: 416.
+- Affine rows: 408, including 72 full follow-up rows.
+- SyN diagnostics completed: 6.
+- Strict passes: 18 Affine strict passes.
+- Caveat: this run started before v3 full-followup output names were fixed, so bounded and medium full follow-ups can appear as duplicate rows. The code was fixed after the run for future resume/new campaigns.
+
+Best strict-gate non-teacher Affine candidate:
+
+| Candidate | Teacher MSE | Fixed MSE | Delta teacher MSE | Delta fixed MSE |
+| --- | ---: | ---: | ---: | ---: |
+| `affine_rigid_lr005_init_rigid_center_on_sgd_lr0p0015_bounded` | 0.014345923 | 0.067756504 | -0.000178760 | -0.000057630 |
+
+Best non-teacher Affine candidates by teacher MSE:
+
+| Candidate | Strict gate | Teacher MSE | Fixed MSE | Delta teacher MSE | Delta fixed MSE |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `affine_rigid_lr005_init_rigid_center_off_adam_lr0p0002_medium` | false | 0.012713641 | 0.067675367 | -0.001811042 | -0.000138767 |
+| `affine_rigid_lr005_init_rigid_center_off_sgd_lr0p003_full_followup` | false | 0.012879070 | 0.067526460 | -0.001645613 | -0.000287674 |
+| `affine_rigid_lr005_init_rigid_center_off_sgd_lr0p005_medium` | false | 0.013007048 | 0.067668289 | -0.001517636 | -0.000145845 |
+
+Best teacher anchors remain substantially better:
+
+| Candidate | Strict gate | Teacher MSE | Fixed MSE |
+| --- | --- | ---: | ---: |
+| `affine_rigid_lr005_init_teacher_center_on_sgd_lr0p005_bounded_anchor` | false | 0.010232142 | 0.067117907 |
+| `affine_rigid_lr005_init_teacher_center_off_sgd_lr0p001_bounded_anchor` | true | 0.010987598 | 0.067185774 |
+
+SyN diagnostics:
+
+| Seed | SyN teacher MSE delta | Composed warp L2 |
+| --- | ---: | ---: |
+| best strict non-teacher, no full-res | -0.000000040 | 0.001953 |
+| best strict non-teacher, short full-res | -0.000000017 | 0.002131 |
+| teacher anchor, no full-res | +0.000000015 | 0.002018 |
+| teacher anchor, short full-res | +0.000000014 | 0.002365 |
+| zero Affine baseline, no full-res | -0.000000011 | 0.001949 |
+| zero Affine baseline, short full-res | -0.000000014 | 0.002130 |
+
+Conclusion: v3 sharpened but did not resolve the Affine blocker. The best discovered teacher-MSE candidate improved over v2, but still failed the strict trend gate. The best strict non-teacher candidate improved only slightly over v2. Longer full Affine schedules did not rescue the strict-vs-teacher tradeoff. Six SyN diagnostics again showed numerical-noise metric changes and tiny warp magnitude, so SyN breadth should remain paused until its update scaling is inspected.
+
 ## Main Conclusions
 
 1. Rigid is not the primary problem. The canonical Rigid stage improves teacher MSE from 0.145650 to 0.036434.
@@ -230,7 +280,7 @@ Conclusion: cached Rigid reuse worked and reduced Affine candidate runtime to ro
 
 5. The best teacher-initialized global profiles use teacher Affine initialization, SGD, low Affine learning rate, and bounded or zero Affine schedules. The best teacher MSE observed was about 0.010232.
 
-6. The best discovered non-teacher Affine profiles are much better than the canonical default but still trail teacher initialization. The best strict-gate non-teacher candidate has teacher MSE 0.014387; the best non-teacher by teacher MSE has 0.013029 but fails the strict gate.
+6. The best discovered non-teacher Affine profiles are much better than the canonical default but still trail teacher initialization. After v3, the best strict-gate non-teacher candidate has teacher MSE 0.014346; the best non-teacher by teacher MSE has 0.012714 but fails the strict gate.
 
 7. Center handling is now a sharper suspect. Teacher anchors that preserve the teacher affine are best with center-off, while the best strict non-teacher discovered profiles are center-on, and the best non-teacher teacher-MSE profiles are center-off but fail the fixed-space trend gate.
 

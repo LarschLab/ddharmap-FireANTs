@@ -16,6 +16,14 @@ Purpose: append completed meaningful core registration work.
 
 ## Log
 
+## 2026-05-22 - targeted affine v3 ANTs parity campaign
+
+- Slice goal: spend the 6-hour L395 execution window on focused Affine semantics diagnostics before any broader SyN tuning.
+- Passes completed: added focused Affine semantic tests, added the `targeted-affine-v3` campaign profile, fixed v3 full-followup naming for future runs, and completed a CPU v3 campaign under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/ants_parity_targeted_affine_v3_20260522_110532`.
+- What changed: `ants_parity_overnight --campaign-profile targeted-affine-v3` prioritizes the `rigid_lr005` seed, sweeps dense low-LR SGD/Adam center-on/off candidates across rigid/cof/identity init modes, promotes up to 72 non-teacher full follow-ups, and keeps SyN diagnostic-only. The focused tests cover Affine around-center round trips, identity stability, metadata composition, zero-iteration preservation, and one-step finite updates.
+- Rerun implications: the completed v3 run found a best strict non-teacher Affine candidate at teacher MSE `0.014345923` (`rigid_lr005`, `init_rigid`, `center_on`, `SGD`, LR `0.0015`, bounded) and a best non-teacher teacher-MSE candidate at `0.012713641` (`rigid_lr005`, `init_rigid`, `center_off`, `Adam`, LR `0.0002`, medium) that still failed the strict trend gate. Six SyN diagnostics remained no-ops with warp L2 around `0.00195-0.00236` and teacher-MSE deltas around `1e-8`.
+- Validation performed: `python -m py_compile fireants/scripts/ants_parity_calibration.py fireants/scripts/ants_parity_overnight.py tests/test_ants_parity_calibration.py tests/test_affine_semantics.py`; `python -m pytest -q tests/test_affine_semantics.py`; `python -m pytest -q tests/test_ants_parity_calibration.py tests/test_gui_runner.py`; `python -m pytest -q tests/test_affine_semantics.py tests/test_ants_parity_calibration.py`; focused v3 runner tests after the full-followup naming fix.
+
 ## 2026-05-22 - targeted cached-rigid ANTs parity profile
 
 - Slice goal: prepare the 12-hour L395 follow-up to spend compute on Affine semantics instead of rerunning identical Rigid stages.

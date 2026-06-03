@@ -120,17 +120,24 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--syn-smooth-warp-sigma", type=float, default=6.0)
     parser.add_argument("--syn-smooth-grad-sigma", type=float, default=0.1)
     parser.add_argument("--syn-optimizer", default="SGD", choices=["SGD", "Adam"])
+    parser.add_argument("--syn-compose-n", type=int, default=1)
+    parser.add_argument("--syn-scaledown", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--mi-bins", type=int, default=32)
+    parser.add_argument("--mi-sampling-fraction", type=float, default=1.0)
+    parser.add_argument("--mi-sampling-strategy", default="none", choices=["none", "regular"])
     parser.add_argument("--winsorize", default="0.05,0.95")
     parser.add_argument("--histogram-matching", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--include-syn", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--payload", type=Path, action="append", default=None)
     parser.add_argument("--skip-default-payloads", action="store_true")
+    parser.add_argument("--torch-threads", type=int, default=None)
     parser.add_argument("--progress-bar", action="store_true")
     return parser.parse_args(argv)
 
 
 def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
+    if getattr(args, "torch_threads", None) is not None:
+        torch.set_num_threads(max(1, int(args.torch_threads)))
     fixed_path = Path(args.fixed)
     moving_path = Path(args.moving)
     teacher_path = Path(args.teacher)
@@ -202,7 +209,7 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
             fixed_images=fixed_reg_batch,
             moving_images=moving_reg_batch,
             loss_type="mi",
-            loss_params={"num_bins": int(args.mi_bins)},
+            loss_params=mi_loss_params(args),
             optimizer=str(args.rigid_optimizer),
             optimizer_lr=float(args.rigid_lr),
             init_translation="cof",
@@ -261,7 +268,7 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
         fixed_images=fixed_reg_batch,
         moving_images=moving_reg_batch,
         loss_type="mi",
-        loss_params={"num_bins": int(args.mi_bins)},
+        loss_params=mi_loss_params(args),
         optimizer=str(args.affine_optimizer),
         optimizer_lr=float(args.affine_lr),
         init_rigid=affine_init,
@@ -303,6 +310,10 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
             loss_type="cc",
             cc_kernel_size=int(args.syn_cc_kernel_size),
             optimizer=str(args.syn_optimizer),
+            optimizer_params={
+                "compose_n": int(getattr(args, "syn_compose_n", 1)),
+                "scaledown": bool(getattr(args, "syn_scaledown", False)),
+            },
             optimizer_lr=float(args.syn_lr),
             smooth_warp_sigma=float(args.syn_smooth_warp_sigma),
             smooth_grad_sigma=float(args.syn_smooth_grad_sigma),
@@ -310,6 +321,7 @@ def run_calibration(args: argparse.Namespace) -> Dict[str, Any]:
             smoothing_sigmas=syn_smoothing_sigmas,
             progress_bar=bool(args.progress_bar),
             progress_callback=syn_progress,
+            record_diagnostics=True,
         )
         syn.optimize()
         syn_seconds = time.perf_counter() - start
@@ -410,6 +422,14 @@ def parse_warped_extension(raw_value: str) -> str:
     return value
 
 
+def mi_loss_params(args: argparse.Namespace) -> Dict[str, Any]:
+    return {
+        "num_bins": int(args.mi_bins),
+        "sampling_fraction": float(getattr(args, "mi_sampling_fraction", 1.0)),
+        "sampling_strategy": str(getattr(args, "mi_sampling_strategy", "none")),
+    }
+
+
 def rigid_cache_config(
     args: argparse.Namespace,
     fixed_path: Path,
@@ -428,6 +448,8 @@ def rigid_cache_config(
         "rigid": {
             "loss": "mi",
             "mi_bins": int(args.mi_bins),
+            "mi_sampling_fraction": float(getattr(args, "mi_sampling_fraction", 1.0)),
+            "mi_sampling_strategy": str(getattr(args, "mi_sampling_strategy", "none")),
             "scales": rigid_scales,
             "iterations": rigid_iterations,
             "smoothing_sigmas_vox": rigid_smoothing_sigmas,
@@ -659,6 +681,8 @@ def build_summary(
         "rigid": {
             "loss": "mi",
             "mi_bins": int(args.mi_bins),
+            "mi_sampling_fraction": float(getattr(args, "mi_sampling_fraction", 1.0)),
+            "mi_sampling_strategy": str(getattr(args, "mi_sampling_strategy", "none")),
             "scales": rigid_scales,
             "iterations": rigid_iterations,
             "smoothing_sigmas_vox": rigid_smoothing_sigmas,
@@ -670,6 +694,8 @@ def build_summary(
         "affine": {
             "loss": "mi",
             "mi_bins": int(args.mi_bins),
+            "mi_sampling_fraction": float(getattr(args, "mi_sampling_fraction", 1.0)),
+            "mi_sampling_strategy": str(getattr(args, "mi_sampling_strategy", "none")),
             "scales": affine_scales,
             "iterations": affine_iterations,
             "smoothing_sigmas_vox": affine_smoothing_sigmas,
@@ -687,6 +713,10 @@ def build_summary(
             "smoothing_sigmas_vox": syn_smoothing_sigmas,
             "learning_rate": float(args.syn_lr),
             "optimizer": str(args.syn_optimizer),
+            "optimizer_params": {
+                "compose_n": int(getattr(args, "syn_compose_n", 1)),
+                "scaledown": bool(getattr(args, "syn_scaledown", False)),
+            },
             "smooth_warp_sigma": float(args.syn_smooth_warp_sigma),
             "smooth_grad_sigma": float(args.syn_smooth_grad_sigma),
         },
@@ -758,8 +788,32 @@ def summarize_syn_diagnostics(
         "forward_warp": warp_stats(fwd_warp),
         "reverse_warp": warp_stats(rev_warp),
         "composed_warp": warp_stats(composed),
+        "updates": summarize_syn_update_diagnostics(getattr(syn, "update_diagnostics", [])),
         "scale_final_losses": scale_final_losses,
     }
+
+
+def summarize_syn_update_diagnostics(records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not records:
+        return {"count": 0, "by_scale": {}}
+    by_scale: Dict[str, List[Dict[str, Any]]] = {}
+    for record in records:
+        by_scale.setdefault(str(record["scale"]), []).append(record)
+
+    summaries = {}
+    for scale, scale_records in by_scale.items():
+        summaries[scale] = {
+            "count": len(scale_records),
+            "first_loss": float(scale_records[0]["loss"]),
+            "last_loss": float(scale_records[-1]["loss"]),
+            "max_forward_grad_l2": max(float(record["forward_grad_l2"]) for record in scale_records),
+            "max_reverse_grad_l2": max(float(record["reverse_grad_l2"]) for record in scale_records),
+            "max_forward_update_l2": max(float(record["forward_update_l2"]) for record in scale_records),
+            "max_reverse_update_l2": max(float(record["reverse_update_l2"]) for record in scale_records),
+            "last_forward_warp_l2": float(scale_records[-1]["forward_warp_l2_after"]),
+            "last_reverse_warp_l2": float(scale_records[-1]["reverse_warp_l2_after"]),
+        }
+    return {"count": len(records), "by_scale": summaries}
 
 
 def warp_stats(warp: torch.Tensor) -> Dict[str, float]:

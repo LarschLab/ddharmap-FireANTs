@@ -195,7 +195,7 @@ def test_affine_init_modes_run_on_tiny_data(tmp_path, affine_init):
         affine_iterations="0",
         affine_smoothing_sigmas="0",
         syn_scales="1",
-        syn_iterations="0",
+        syn_iterations="1",
         syn_smoothing_sigmas="0",
         rigid_lr=0.01,
         affine_lr=0.01,
@@ -209,6 +209,8 @@ def test_affine_init_modes_run_on_tiny_data(tmp_path, affine_init):
         syn_smooth_warp_sigma=0.0,
         syn_smooth_grad_sigma=0.0,
         syn_optimizer="SGD",
+        syn_compose_n=1,
+        syn_scaledown=True,
         mi_bins=16,
         winsorize="0.05,0.95",
         histogram_matching=False,
@@ -252,7 +254,7 @@ def test_rigid_cache_write_and_read_skips_rigid_stage(tmp_path):
         affine_iterations="0",
         affine_smoothing_sigmas="0",
         syn_scales="1",
-        syn_iterations="0",
+        syn_iterations="1",
         syn_smoothing_sigmas="0",
         rigid_lr=0.01,
         affine_lr=0.01,
@@ -266,6 +268,8 @@ def test_rigid_cache_write_and_read_skips_rigid_stage(tmp_path):
         syn_smooth_warp_sigma=0.0,
         syn_smooth_grad_sigma=0.0,
         syn_optimizer="SGD",
+        syn_compose_n=1,
+        syn_scaledown=True,
         mi_bins=16,
         winsorize="0.05,0.95",
         histogram_matching=False,
@@ -315,7 +319,7 @@ def test_syn_diagnostics_present_on_tiny_data(tmp_path):
         affine_iterations="0",
         affine_smoothing_sigmas="0",
         syn_scales="1",
-        syn_iterations="0",
+        syn_iterations="1",
         syn_smoothing_sigmas="0",
         rigid_lr=0.01,
         affine_lr=0.01,
@@ -329,6 +333,8 @@ def test_syn_diagnostics_present_on_tiny_data(tmp_path):
         syn_smooth_warp_sigma=0.0,
         syn_smooth_grad_sigma=0.0,
         syn_optimizer="SGD",
+        syn_compose_n=1,
+        syn_scaledown=True,
         mi_bins=16,
         winsorize="0.05,0.95",
         histogram_matching=False,
@@ -343,6 +349,7 @@ def test_syn_diagnostics_present_on_tiny_data(tmp_path):
     assert "syn_diagnostics" in summary
     assert summary["syn_diagnostics"]["forward_warp"]["l2"] >= 0.0
     assert summary["syn_diagnostics"]["composed_warp"]["magnitude_mean"] >= 0.0
+    assert summary["syn_diagnostics"]["updates"]["count"] == 1
 
 
 def test_overnight_runner_uses_two_workers_and_starts_syn_after_affine(tmp_path, monkeypatch):
@@ -432,13 +439,82 @@ def test_targeted_affine_v2_profile_builds_expected_candidate_shape():
     assert all(candidate.flags[candidate.flags.index("--affine-iterations") + 1] == "200,200,200,0" for candidate in full)
 
 
-def test_targeted_affine_v2_command_adds_rigid_cache_dir(tmp_path):
+def test_targeted_affine_v3_profile_builds_dense_low_lr_candidate_shape():
+    candidates = overnight.build_targeted_v3_affine_candidates()
+    non_teacher = [candidate for candidate in candidates if "_init_teacher_" not in candidate.name]
+    anchors = [candidate for candidate in candidates if "_init_teacher_" in candidate.name]
+
+    assert len(non_teacher) == 324
+    assert len(anchors) == 12
+    assert any("_sgd_lr0p0001_bounded" in candidate.name for candidate in non_teacher)
+    assert any("_sgd_lr0p0015_medium" in candidate.name for candidate in non_teacher)
+    assert any("_adam_lr0p002_medium" in candidate.name for candidate in non_teacher)
+    assert any("_init_identity_" in candidate.name for candidate in non_teacher)
+    assert any(candidate.name.endswith("_zero") for candidate in non_teacher)
+    assert all(candidate.rigid_seed_name for candidate in candidates)
+
+    rows = []
+    for index, candidate in enumerate(non_teacher[:90]):
+        rows.append(
+            {
+                "candidate": candidate.name,
+                "flags": candidate.flags,
+                "status": "complete",
+                "strict_gate_passed": "true" if index % 2 == 0 else "false",
+                "affine_teacher_mse": str(0.01 + index * 0.001),
+                "affine_fixed_mse": str(0.06 + index * 0.001),
+            }
+        )
+
+    selected = overnight.select_targeted_full_profiles(rows, limit=72)
+    full = overnight.build_targeted_full_affine_candidates(selected)
+
+    assert len(full) == 72
+    assert all("_init_teacher_" not in candidate.name for candidate in full)
+    assert all("_full_followup" in candidate.name for candidate in full)
+    assert all(candidate.flags[candidate.flags.index("--affine-iterations") + 1] == "200,200,200,0" for candidate in full)
+
+
+def test_targeted_affine_v4_profile_adds_mi_sampling_and_narrower_followups():
+    candidates = overnight.build_targeted_v4_affine_candidates()
+    non_teacher = [candidate for candidate in candidates if "_init_teacher_" not in candidate.name]
+    anchors = [candidate for candidate in candidates if "_init_teacher_" in candidate.name]
+
+    assert len(non_teacher) == 84
+    assert len(anchors) == 4
+    assert any("_mi_full_" in candidate.name for candidate in non_teacher)
+    assert any("--mi-sampling-fraction" in candidate.flags for candidate in non_teacher)
+    assert all(candidate.rigid_seed_name == "rigid_lr005" for candidate in candidates)
+
+    rows = []
+    for index, candidate in enumerate(non_teacher[:40]):
+        rows.append(
+            {
+                "candidate": candidate.name,
+                "flags": candidate.flags,
+                "status": "complete",
+                "strict_gate_passed": "true",
+                "affine_teacher_mse": str(0.01 + index * 0.001),
+                "affine_fixed_mse": str(0.06 + index * 0.001),
+            }
+        )
+
+    selected = overnight.select_targeted_full_profiles(rows, limit=32)
+    full = overnight.build_targeted_full_affine_candidates(selected)
+
+    assert len(full) == 32
+    assert all("_full_followup" in candidate.name for candidate in full)
+    assert all("--mi-sampling-strategy" in candidate.flags for candidate in full)
+
+
+def test_targeted_affine_profile_command_adds_rigid_cache_dir(tmp_path):
     candidate = overnight.build_targeted_bounded_affine_candidates()[0]
     args = Namespace(
         output_root=tmp_path,
         device="cpu",
         warped_extension=".nii.gz",
-        campaign_profile="targeted-affine-v2",
+        campaign_profile="targeted-affine-v3",
+        threads_per_worker=3,
         progress_bar=False,
     )
 
@@ -448,6 +524,39 @@ def test_targeted_affine_v2_command_adds_rigid_cache_dir(tmp_path):
     cache_dir = Path(cmd[cmd.index("--rigid-cache-dir") + 1])
     assert cache_dir == tmp_path / "rigid_cache" / candidate.rigid_seed_name
     assert "--skip-default-payloads" in cmd
+    assert cmd[cmd.index("--torch-threads") + 1] == "3"
+
+
+def test_syn_update_diagnostics_are_summarized_by_scale():
+    records = [
+        {
+            "scale": 4.0,
+            "loss": 2.0,
+            "forward_grad_l2": 1.0,
+            "reverse_grad_l2": 2.0,
+            "forward_update_l2": 0.1,
+            "reverse_update_l2": 0.2,
+            "forward_warp_l2_after": 0.3,
+            "reverse_warp_l2_after": 0.4,
+        },
+        {
+            "scale": 4.0,
+            "loss": 1.5,
+            "forward_grad_l2": 3.0,
+            "reverse_grad_l2": 1.0,
+            "forward_update_l2": 0.5,
+            "reverse_update_l2": 0.1,
+            "forward_warp_l2_after": 0.6,
+            "reverse_warp_l2_after": 0.7,
+        },
+    ]
+
+    summary = calibration.summarize_syn_update_diagnostics(records)
+
+    assert summary["count"] == 2
+    assert summary["by_scale"]["4.0"]["first_loss"] == 2.0
+    assert summary["by_scale"]["4.0"]["last_loss"] == 1.5
+    assert summary["by_scale"]["4.0"]["max_forward_update_l2"] == 0.5
 
 
 def _stage(name, fixed_mse, teacher_mse):
