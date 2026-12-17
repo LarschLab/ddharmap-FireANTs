@@ -104,7 +104,9 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
                 displacement_reg: Optional[Union[Callable, nn.Module]] = None,
                 blur: bool = True,
                 freeform: bool = False,
-                custom_loss: nn.Module = None, **kwargs) -> None:
+                custom_loss: nn.Module = None,
+                record_diagnostics: bool = False,
+                **kwargs) -> None:
         # initialize abstract registration
         # nn.Module.__init__(self)
         super().__init__(scales=scales, iterations=iterations, fixed_images=fixed_images, moving_images=moving_images,
@@ -119,6 +121,8 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
         self.warp_reg = warp_reg
         self.displacement_reg = displacement_reg
         self.deformation_type = deformation_type
+        self.record_diagnostics = bool(record_diagnostics)
+        self.update_diagnostics = []
         # specify deformation type
         if deformation_type == 'geodesic':
             logger.warn(f"Use compositive deformation for better performance")
@@ -356,10 +360,37 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
                     moved_coords = self.get_warped_coordinates(self.fixed_images, self.moving_images)
                     loss = loss + self.warp_reg(moved_coords)
                 loss.backward()
+                diagnostic_before = None
+                if self.record_diagnostics:
+                    grad = self.warp.warp.grad.detach().float() if self.warp.warp.grad is not None else None
+                    warp_before = self.warp.warp.detach().clone()
+                    diagnostic_before = {
+                        "scale": float(scale),
+                        "iteration": int(i + 1),
+                        "loss": float((loss.detach() / scale_factor).cpu().item()),
+                        "grad_l2": float(torch.linalg.vector_norm(grad).cpu().item()) if grad is not None else 0.0,
+                        "grad_max_abs": float(grad.abs().max().cpu().item()) if grad is not None else 0.0,
+                        "warp_l2_before": float(torch.linalg.vector_norm(warp_before.float()).cpu().item()),
+                        "warp_max_abs_before": float(warp_before.float().abs().max().cpu().item()),
+                        "warp_before": warp_before,
+                    }
                 if self.progress_bar:
                     pbar.set_description("scale: {}, iter: {}/{}, loss: {:4f}".format(scale, i, iters, loss.item()/scale_factor))
                 # optimize the velocity field
                 self.warp.step(loss)
+                if diagnostic_before is not None:
+                    warp_before = diagnostic_before.pop("warp_before")
+                    warp_after = self.warp.warp.detach()
+                    update = (warp_after - warp_before).float()
+                    diagnostic_before.update(
+                        {
+                            "update_l2": float(torch.linalg.vector_norm(update).cpu().item()),
+                            "update_max_abs": float(update.abs().max().cpu().item()),
+                            "warp_l2_after": float(torch.linalg.vector_norm(warp_after.float()).cpu().item()),
+                            "warp_max_abs_after": float(warp_after.float().abs().max().cpu().item()),
+                        }
+                    )
+                    self.update_diagnostics.append(diagnostic_before)
                 # check for convergence
                 cur_loss = loss.item()
                 if self.convergence_monitor.converged(cur_loss):

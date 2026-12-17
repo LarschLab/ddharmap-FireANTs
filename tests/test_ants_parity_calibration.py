@@ -11,6 +11,10 @@ import SimpleITK as sitk
 import torch
 
 from fireants.scripts import ants_parity_calibration as calibration
+from fireants.scripts import ants_affine_nonlinear_lowres_l395 as lowres
+from fireants.scripts import ants_affine_nonlinear_l395_medium_greedy_ambitious_campaign as ambitious_greedy
+from fireants.scripts import ants_affine_nonlinear_l395_medium_greedy_campaign as medium_greedy
+from fireants.scripts import ants_affine_nonlinear_l395_promotion_campaign as promotion
 from fireants.scripts import ants_parity_overnight as overnight
 
 
@@ -563,6 +567,290 @@ def test_syn_update_diagnostics_are_summarized_by_scale():
     assert summary["by_scale"]["4.0"]["first_loss"] == 2.0
     assert summary["by_scale"]["4.0"]["last_loss"] == 1.5
     assert summary["by_scale"]["4.0"]["max_forward_update_l2"] == 0.5
+
+
+def test_greedy_update_diagnostics_present_on_tiny_data(tmp_path):
+    fixed = tmp_path / "fixed.mha"
+    moving = tmp_path / "moving.mha"
+    _write_image(fixed)
+    _write_image(moving, offset=1)
+    fixed_batch = calibration.BatchedImages([calibration.Image.load_file(str(fixed), device="cpu")])
+    moving_batch = calibration.BatchedImages([calibration.Image.load_file(str(moving), device="cpu")])
+
+    reg = lowres.GreedyRegistration(
+        scales=[1],
+        iterations=[1],
+        fixed_images=fixed_batch,
+        moving_images=moving_batch,
+        loss_type="mse",
+        deformation_type="compositive",
+        optimizer="SGD",
+        optimizer_lr=0.1,
+        smooth_warp_sigma=0.0,
+        smooth_grad_sigma=0.0,
+        blur=False,
+        progress_bar=False,
+        record_diagnostics=True,
+    )
+
+    reg.optimize()
+    summary = lowres.summarize_greedy_update_diagnostics(reg.update_diagnostics)
+
+    assert summary["count"] == 1
+    scale_summary = summary["by_scale"]["1.0"]
+    assert scale_summary["max_grad_l2"] > 0.0
+    assert scale_summary["max_update_l2"] > 0.0
+    assert scale_summary["last_warp_l2"] >= scale_summary["max_update_l2"]
+
+
+def test_lowres_filters_iteration_override_and_teacher_reuse(tmp_path):
+    teacher_root = tmp_path / "teachers"
+    teacher_root.mkdir()
+    teacher_12 = teacher_root / "ants_affine_syn_12.nii.gz"
+    teacher_12.touch()
+    args = Namespace(
+        schedules="12",
+        fireants_families="greedy",
+        fireants_iterations_override="25",
+        reuse_lowres_teachers_from=teacher_root,
+        warped_extension=".nii.gz",
+    )
+
+    schedules = lowres.selected_schedules(args)
+    families = lowres.selected_families(args)
+    iterations = lowres.fireants_iterations_for_schedule(args, schedules[0])
+    teachers = lowres.reused_lowres_teachers(args, schedules)
+
+    assert [schedule.name for schedule in schedules] == ["12"]
+    assert families == ["greedy"]
+    assert iterations == [25]
+    assert teachers == {"12": teacher_12}
+
+
+def test_lowres_iteration_override_repeats_single_value_for_multiscale():
+    args = Namespace(fireants_iterations_override="25")
+    schedule = lowres.SCHEDULES["12x8"]
+
+    assert lowres.fireants_iterations_for_schedule(args, schedule) == [25, 25]
+
+
+def test_lowres_supports_medium_schedule_and_optional_missing_teacher(tmp_path):
+    args = Namespace(
+        schedules="12x8x4",
+        fireants_iterations_override="25x25x10",
+        reuse_lowres_teachers_from=tmp_path,
+        warped_extension=".nii.gz",
+        allow_missing_lowres_teachers=True,
+    )
+    schedule = lowres.selected_schedules(args)[0]
+
+    assert schedule.scales == [12, 8, 4]
+    assert schedule.smoothing_sigmas == [4, 3, 2]
+    assert lowres.fireants_iterations_for_schedule(args, schedule) == [25, 25, 10]
+    assert lowres.reused_lowres_teachers(args, [schedule]) == {}
+
+
+def test_lowres_ants_registration_command_uses_affine_init(tmp_path):
+    args = Namespace(
+        ants_bin_dir=tmp_path,
+        ants_affine=tmp_path / "affine.mat",
+        fixed=tmp_path / "fixed.nrrd",
+        moving=tmp_path / "moving.nrrd",
+    )
+    schedule = lowres.SCHEDULES["12x8"]
+
+    cmd = lowres.ants_registration_command(args, schedule, tmp_path / "out_", tmp_path / "warped.nii.gz")
+
+    assert cmd[0] == str(tmp_path / "antsRegistration")
+    assert "--initial-moving-transform" in cmd
+    assert cmd[cmd.index("--initial-moving-transform") + 1] == str(args.ants_affine)
+    assert cmd[cmd.index("--transform") + 1] == "SyN[0.25,6,0.1]"
+    assert cmd[cmd.index("--metric") + 1] == f"CC[{args.fixed},{args.moving},1,4]"
+    assert cmd[cmd.index("--convergence") + 1] == "[200x200,1e-6,10]"
+    assert cmd[cmd.index("--shrink-factors") + 1] == "12x8"
+    assert cmd[cmd.index("--smoothing-sigmas") + 1] == "4x3vox"
+
+
+def test_lowres_fill_tensor_metrics_records_all_teacher_metrics(tmp_path):
+    fixed = tmp_path / "fixed.mha"
+    _write_image(fixed)
+    fixed_batch = calibration.BatchedImages([calibration.Image.load_file(str(fixed), device="cpu")])
+    tensor = fixed_batch().detach().cpu()
+    output = tmp_path / "candidate.mha"
+    calibration.write_fixed_space_image(tensor, fixed_batch, output)
+    row = lowres.base_row("candidate", "cpu", "12")
+
+    lowres.fill_tensor_metrics(row, tensor, output, fixed_batch, tensor, tensor, tensor)
+
+    assert row["finite"] is True
+    assert row["non_constant"] is True
+    assert row["geometry_matches_fixed"] is True
+    assert row["mse_vs_fixed"] == pytest.approx(0.0)
+    assert row["mse_vs_full_ants_teacher"] == pytest.approx(0.0)
+    assert row["mse_vs_matching_lowres_ants_syn_teacher"] == pytest.approx(0.0)
+
+
+def test_l395_promotion_campaign_candidate_grid_shape():
+    candidates = promotion.build_candidates()
+    core = [candidate for candidate in candidates if candidate.group == "core"]
+    refinement = [candidate for candidate in candidates if candidate.group == "refinement"]
+
+    assert len(candidates) == 343
+    assert len(core) == 91
+    assert len(refinement) == 252
+    assert any(
+        candidate.profile == "lowres_best"
+        and candidate.family == "greedy"
+        and candidate.schedule == "12"
+        and candidate.iterations == "200"
+        and candidate.lr == 1.0
+        and candidate.compose_n == 1
+        for candidate in candidates
+    )
+    assert any(candidate.family == "syn" and candidate.schedule == "12x8" and candidate.iterations == "25x25" for candidate in candidates)
+
+
+def test_l395_promotion_campaign_command_uses_handoff_flags(tmp_path):
+    candidate = promotion.make_candidate("core", "full_best", "syn", "12x8", "25x25", 0.1, 2)
+    args = Namespace(
+        python="python",
+        reuse_lowres_teachers_from=tmp_path / "teachers",
+        torch_threads=4,
+        warped_extension=".nii.gz",
+        device=None,
+    )
+
+    cmd = promotion.candidate_command(args, candidate, tmp_path / "candidate")
+
+    assert cmd[:3] == ["python", "-m", "fireants.scripts.ants_affine_nonlinear_lowres_l395"]
+    assert "--skip-ants-registration" in cmd
+    assert cmd[cmd.index("--schedules") + 1] == "12x8"
+    assert cmd[cmd.index("--fireants-families") + 1] == "syn"
+    assert cmd[cmd.index("--fireants-iterations-override") + 1] == "25x25"
+    assert cmd[cmd.index("--fireants-lr") + 1] == "0.1"
+    assert cmd[cmd.index("--fireants-compose-n") + 1] == "2"
+    assert "--fireants-scaledown" in cmd
+    assert cmd[cmd.index("--fireants-smooth-warp-sigma") + 1] == "0"
+    assert cmd[cmd.index("--fireants-smooth-grad-sigma") + 1] == "0"
+
+
+def test_l395_promotion_campaign_ranks_existing_candidate(tmp_path):
+    candidate = promotion.make_candidate("core", "lowres_best", "greedy", "12", "50", 1.0, 1)
+    candidate_dir = tmp_path / candidate.name
+    candidate_dir.mkdir()
+    comparison = candidate_dir / "comparison.csv"
+    diagnostics = {
+        "updates": {
+            "count": 1,
+            "by_scale": {
+                "12.0": {
+                    "max_update_l2": 0.5,
+                }
+            },
+        }
+    }
+    with comparison.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(lowres.base_row("", "", "").keys()))
+        writer.writeheader()
+        row = lowres.base_row("fireants_greedy_compositive", "cpu", "12")
+        row.update(
+            {
+                "status": "complete",
+                "finite": "True",
+                "non_constant": "True",
+                "geometry_matches_fixed": "True",
+                "mse_vs_fixed": "0.064",
+                "mse_vs_full_ants_teacher": "0.0092",
+                "mse_vs_matching_lowres_ants_syn_teacher": "0.0087",
+                "diagnostics_json": json.dumps(diagnostics),
+            }
+        )
+        writer.writerow(row)
+    args = Namespace(
+        output_root=tmp_path,
+        reuse_lowres_teachers_from=tmp_path / "teachers",
+        torch_threads=4,
+        warped_extension=".nii.gz",
+        python="python",
+        device=None,
+        limit=1,
+    )
+
+    row = promotion.run_or_load_candidate(args, tmp_path, candidate)
+    promotion.write_aggregates(tmp_path, args, [candidate], [row], elapsed_seconds=1.0, final=True)
+    summary = json.loads((tmp_path / "campaign_summary.json").read_text())
+
+    assert row["campaign_status"] == "skipped_existing"
+    assert row["update_l2"] == pytest.approx(0.5)
+    assert row["promising"] is True
+    assert (tmp_path / "campaign_ranking_lowres.csv").exists()
+    assert summary["accepted"] is True
+    assert summary["best_lowres"]["name"] == candidate.name
+
+
+def test_l395_medium_greedy_campaign_grid_and_command(tmp_path):
+    candidates = medium_greedy.build_candidates()
+    medium = [candidate for candidate in candidates if candidate.schedule == "12x8x4"]
+
+    assert len(candidates) == 20
+    assert len(medium) == 10
+    assert all(candidate.profile != "" for candidate in candidates)
+    assert any(
+        candidate.profile == "full_best"
+        and candidate.schedule == "12x8x4"
+        and candidate.iterations == "25x25x10"
+        and candidate.lr == 0.2
+        and candidate.compose_n == 1
+        for candidate in candidates
+    )
+
+    args = Namespace(
+        python="python",
+        reuse_lowres_teachers_from=tmp_path / "teachers",
+        torch_threads=4,
+        warped_extension=".nii.gz",
+        device=None,
+    )
+    cmd = medium_greedy.candidate_command(args, medium[0], tmp_path / "candidate")
+
+    assert cmd[:3] == ["python", "-m", "fireants.scripts.ants_affine_nonlinear_lowres_l395"]
+    assert "--allow-missing-lowres-teachers" in cmd
+    assert cmd[cmd.index("--fireants-families") + 1] == "greedy"
+    assert cmd[cmd.index("--fireants-smooth-warp-sigma") + 1] == "0"
+    assert cmd[cmd.index("--fireants-smooth-grad-sigma") + 1] == "0"
+
+
+def test_l395_ambitious_medium_greedy_campaign_grid_shape():
+    candidates = ambitious_greedy.build_candidates()
+    unique_settings = {(candidate.schedule, candidate.iterations, candidate.lr, candidate.compose_n) for candidate in candidates}
+    groups = {candidate.group for candidate in candidates}
+
+    assert len(candidates) == 92
+    assert len(unique_settings) == len(candidates)
+    assert groups == {
+        "full_surface",
+        "depth_sweep",
+        "fixed_conservative",
+        "lowres_carryover",
+        "baseline_12x8",
+        "baseline_12",
+    }
+    assert sum(candidate.schedule == "12x8x4" for candidate in candidates) == 78
+    assert any(
+        candidate.group == "depth_sweep"
+        and candidate.schedule == "12x8x4"
+        and candidate.iterations == "50x50x50"
+        and candidate.lr == 0.075
+        and candidate.compose_n == 3
+        for candidate in candidates
+    )
+    assert any(
+        candidate.group == "baseline_12x8"
+        and candidate.iterations == "100x100"
+        and candidate.lr == 0.75
+        and candidate.compose_n == 1
+        for candidate in candidates
+    )
 
 
 def _stage(name, fixed_mse, teacher_mse):
