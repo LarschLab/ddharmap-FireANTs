@@ -1,8 +1,32 @@
-# ANTs-Parity Roadmap
+# ANTs-Parity Calibration
 
-Purpose: guide agents toward robust FireANTs registrations by using a known-good ANTs registration as a teacher before optimizing for GPU speed.
+Purpose: make FireANTs registrations as good as a known-good ANTs registration (the "teacher") before optimizing for GPU speed. This file is for both people and agents.
 
-Use this file when a task mentions ANTs parity, ANTs-like registration quality, zebrafish registration, confocal-to-2P alignment, robust GPU registration tuning, profile calibration, or quantitative comparison against prior ANTs outputs.
+Read this before resuming ANTs-parity work, zebrafish registration tuning, confocal-to-2P alignment, or any quantitative comparison against prior ANTs outputs.
+
+Lab record: `docs/fireants-ants-parity-roadmap.md` in the lab's wikiLogbook repository, not this one (dates, datasets, decisions). Dated evidence lives in `reports/`. The frozen pre-2026-12 agent logs are in `../agent-history/`.
+
+## Status (as of 2026-06-04; paused since)
+
+| Stage | Outcome | Evidence |
+| --- | --- | --- |
+| Rigid | **Accepted.** FireANTs `rigid_lr005` lands in the ANTs rigid basin (teacher NCC 0.761 vs 0.769) and is cached for reuse. | `reports/ants-parity-stage-gated-report-2026-06-03.md` |
+| Affine | **An accepted profile exists, but ANTs is still preferred in practice.** Default affine diverges (teacher NCC 0.230). A cached-rigid discovery pass found an accepted profile: `Adam`, LR `0.0005`, center-off, MI regular sampling `0.25`, bins `32`, scales `[12,8,4,2]`, iterations `[200,200,200,0]`, sigmas `[4,3,2,1]`. It reaches teacher MSE `0.015055` vs ANTs affine-from-same-rigid `0.014913`. In the practical timing comparison, `ANTs rigid -> ANTs affine` scored teacher MSE/NCC `0.011108/0.840582` in ~70.5 s, and `ANTs rigid -> FireANTs MPS affine` scored `0.012977/0.815558` in ~44.9 s. **Decision:** keep ANTs rigid+affine as the L395 global initializer. | `../agent-history/remaining-work-core-registration.md` (2026-06-03 entries) |
+| Nonlinear (from ANTs affine) | **Greedy improves but trails ANTs SyN; FireANTs SyN unresolved.** Default settings barely move the warp (update L2 ~4e-6); `scaledown=true` with no warp/grad smoothing is required. Best: Greedy `12x8x4`, 50x50x50 iterations, LR 0.2, compose 1, teacher NCC 0.881, vs ANTs SyN `12x8` at 0.908 (~32 s). | `reports/ants-affine-nonlinear-l395-report-2026-06-03.md`; latest campaign results (promotion, medium, ambitious medium; 2026-06-04): `../agent-history/recent-changes-core-registration.md` and `../agent-history/remaining-work-core-registration.md` |
+| Full resolution | Full SyN runs out of memory on MPS; CPU needs ~21.6 min per full-resolution iteration. | `reports/ants-parity-calibration-report-2026-05-22.md` |
+
+## Open work (moved from the retired remaining-work trackers)
+
+1. **Validate the medium Greedy winners** before any new grid: run the top three full-teacher rows at full quality (CUDA) or on the payload channels (`sst1_2`, `tac3b`):
+   - `depth_sweep_prior_winner_greedy_s12x8x4_i50x50x50_lr0p2_compose1_scaledown1_warp0_grad0`
+   - `depth_sweep_best_full_greedy_s12x8x4_i50x50x50_lr0p075_compose3_scaledown1_warp0_grad0`
+   - `depth_sweep_near_tie_greedy_s12x8x4_i50x50x50_lr0p1_compose2_scaledown1_warp0_grad0`
+
+   If these drift, add Greedy early stopping or a trust region rather than widening the LR/compose ranges. First check that the campaign root `ants_affine_nonlinear_l395_medium_greedy_ambitious_20260604_codex` and its symlink targets still exist (see item 5). No ready-to-run command exists yet for the full-quality/payload run: build it from `python -m fireants.scripts.ants_affine_nonlinear_lowres_l395 --help`.
+2. **No ANTs teacher at `12x8x4`:** those rows have only full-teacher and fixed-space metrics. Generate a matching low-res ANTs teacher if same-schedule comparison is needed.
+3. **FireANTs SyN:** investigate forward/reverse update scaling or symmetric composition in the owner layer (`fireants/registration/syn.py`). Do not run another broad SyN sweep.
+4. **Affine (research only, not a pipeline blocker):** decide whether center-off becomes a named parity mode. Investigate why full-schedule loss keeps falling while teacher metrics drift at higher center-off LR (stage stop or trust region). The next probe is `center_off + Adam + regular 0.25` with LR `0.0003/0.0005/0.0007`. Scalar scales mean ANTs anisotropic shrink factors are not implemented.
+5. **Storage:** run results live under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/`. That drive filled on 2026-06-04, and two campaign roots were spilled to `/tmp/fireants_spill_20260604/` and symlinked back (they may be gone). Plan storage before long campaigns.
 
 ## Goal
 
@@ -98,7 +122,7 @@ This profile prewarms two Rigid caches, runs a narrow non-teacher Affine grid wi
 The latest stage-gated L395 rigid/affine report is:
 
 ```text
-.agents/references/ants-parity-stage-gated-report-2026-06-03.md
+docs/ants-parity/reports/ants-parity-stage-gated-report-2026-06-03.md
 ```
 
 For quick pipeline checks without waiting for a full calibration:
@@ -140,8 +164,8 @@ Every candidate FireANTs profile must record:
 
 When labels, keypoints, or payload QA are available, add Dice, surface distance, landmark TRE, or payload-channel visual review. Do not replace the required gates with visual inspection alone.
 
-## Handoff Rules
+## Recording Results
 
-- Record meaningful completed workflow changes in `.agents/references/recent-changes-entrypoints.md` when they affect CLI, GUI, benchmark, or profile workflow behavior.
-- Record unresolved calibration blockers in `.agents/references/remaining-work-entrypoints.md` or `.agents/references/remaining-work-core-registration.md`, depending on whether the blocker is orchestration/profile workflow or registration owner behavior.
+- Code changes: explain *why* in the commit message body (what was wrong, what the change does, how it was validated). Commit history replaces the old rolling change logs.
+- Campaign results and decisions: record them in the wikiLogbook. When a campaign reaches a milestone, add a dated report to `reports/`, and update the Status and Open work sections above.
 - Preserve fixed/moving semantics and canonical output comparisons unless the task explicitly asks for a migration.

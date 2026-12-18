@@ -1,5 +1,7 @@
 # L395 Nonlinear Promotion Campaign Handoff - 2026-06-04
 
+> **Historical, already executed.** This campaign ran on 2026-06-04 with the full 343-candidate grid (the "315" below is the core grid before refinement rows were added). Results and follow-ups are in `../README.md`. The startup files it lists (`coding.md`, `.agents/workflows/*`) and its log-update instructions were retired on 2026-12-18. Kept as provenance; do not execute it again.
+
 Purpose: hand off the next FireANTs nonlinear calibration campaign so a future agent can execute it from a goal command without re-deriving the plan.
 
 ## Goal Command Text
