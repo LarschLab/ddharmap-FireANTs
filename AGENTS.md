@@ -9,6 +9,7 @@ GPU-accelerated image registration library. This is a fork of upstream FireANTs.
   - `AbstractRegistration` owns the shared lifecycle: scales, convergence, loss setup, dtype, masked mode.
   - Each algorithm class owns its own parameters and transform state.
   - `optimizers/` owns warp update rules; `deformation/` owns warp representation and composition.
+  - `ants_syn.py` (local addition) is a separate, ITK-faithful SyN: explicit ITK grids, centre-of-window CC forces, discrete-Gaussian field smoothing, warm-started inversion. It reproduces a saved `antsRegistration` SyN run iteration by iteration; check it against that log (`docs/ants-parity/README.md`) and `tests/test_ants_syn_itk.py`, not by tuning.
 - `fireants/losses`: the maths of each loss. Registration classes decide *which* loss is used and when.
 - `fireants/interpolator` + `fused_ops/`: sampling, warp composition and affine warp. Fused CUDA ops are optional; every path has a pure-PyTorch fallback that must behave the same.
 - Wrappers (orchestration only, never the source of algorithm logic): `cli/fireantsRegistration` (ANTs-like CLI), `fireants/gui`, `fireants/scripts/` (template builder, calibration harnesses, paper/dataset scripts), tutorials and docs.

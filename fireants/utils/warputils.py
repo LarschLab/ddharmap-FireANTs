@@ -140,12 +140,15 @@ def compositive_warp_inverse(image: BatchedImages, ref_disp: torch.Tensor,
                         smooth_warp_sigma: float = 0.0,
                         displacement: bool = False,
                         progress_bar: bool = True,
+                        per_axis_shrink: bool = False,
                         ):
     '''
     Utility to compute the inverse of a compositive warp
 
     Here, ref_disp is the actual displacement field
-    and we want to obtain the inverse warp of this displacement field
+    and we want to obtain the inverse warp of this displacement field.
+    `per_axis_shrink` must match the registration that produced `ref_disp`: otherwise the inverse is
+    optimized on a pyramid that shrinks every axis alike (on anisotropic stacks, a much coarser z grid).
     '''
     from fireants.registration.greedy import GreedyRegistration
     reg = GreedyRegistration( 
@@ -162,6 +165,7 @@ def compositive_warp_inverse(image: BatchedImages, ref_disp: torch.Tensor,
         smooth_grad_sigma=smooth_grad_sigma,
         smooth_warp_sigma=smooth_warp_sigma,
         progress_bar=progress_bar,
+        per_axis_shrink=per_axis_shrink,
     )
     ## initialize disp with negative of initial displacement
     with torch.no_grad():

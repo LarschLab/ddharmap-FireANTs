@@ -177,7 +177,8 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
         warp = self.warp.get_warp().detach().clone()
         if interpolation_device is not None:
             warp = warp.to(interpolation_device)
-        warp_inv = compositive_warp_inverse(moving_images if use_moving_shape else fixed_images, warp, scales=self.scales, iterations=self.iterations, displacement=True)
+        warp_inv = compositive_warp_inverse(moving_images if use_moving_shape else fixed_images, warp, scales=self.scales, iterations=self.iterations, displacement=True,
+                                            per_axis_shrink=self.per_axis_shrink)
         # resample if needed
         mode = "bilinear" if self.dims == 2 else "trilinear"
         if tuple(warp_inv.shape[1:-1]) != tuple(shape[2:]):

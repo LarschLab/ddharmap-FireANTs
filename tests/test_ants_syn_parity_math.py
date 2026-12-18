@@ -225,6 +225,35 @@ def test_greedy_runs_with_per_axis_shrink_on_anisotropic_images():
     assert reg.warp.warp.abs().max().item() > 0
 
 
+def test_warp_inverse_uses_the_per_axis_pyramid(monkeypatch):
+    """The SyN/Greedy export inverse must be optimized on the same per-axis grid as the warp it inverts."""
+    import numpy as np
+    import SimpleITK as sitk
+    from fireants.io.image import Image, BatchedImages
+    from fireants.registration.greedy import GreedyRegistration
+    from fireants.utils.warputils import compositive_warp_inverse
+
+    image = sitk.GetImageFromArray(np.random.default_rng(0).random((16, 48, 48)).astype(np.float32))
+    image.SetSpacing((0.6, 0.6, 2.0))
+    images = BatchedImages([Image(image, device="cpu")])
+    grids = []
+    original = GreedyRegistration.optimize
+
+    def record(self, *args, **kwargs):
+        out = original(self, *args, **kwargs)
+        grids.append(tuple(self.warp.warp.shape[1:-1]))
+        return out
+
+    monkeypatch.setattr(GreedyRegistration, "optimize", record)
+    disp = 0.01 * torch.randn(1, 16, 48, 48, 3)
+    for per_axis in (True, False):
+        compositive_warp_inverse(images, disp, scales=[2], iterations=[1], displacement=True,
+                                 progress_bar=False, per_axis_shrink=per_axis)
+    # shrink 2 on spacing (2.0, 0.6, 0.6): per axis (1, 2, 2) keeps all 16 planes; scalar shrink halves z too.
+    assert grids[0] == (16, 24, 24)
+    assert grids[1] != grids[0]
+
+
 # --- Physical step frame (ANTs steps in fixed physical space) --------------------------------------------
 # L395-like frame: moving normalized unit = 151 um in x/y but 58.5 um in z; fixed unit = 114 / 87 um.
 MOVING_UM_PER_UNIT = torch.tensor([151.0, 151.0, 58.5])

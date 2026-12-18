@@ -240,7 +240,8 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
 
         # compute inverse of rev_warp with the size of `fixed_images`
         rev_warp_field = self.rev_warp.get_warp().to(working_device)
-        rev_inv_warp_field = compositive_warp_inverse(fixed_images_for_inverse, rev_warp_field, displacement=True, scales=self.scales, iterations=self.iterations)
+        rev_inv_warp_field = compositive_warp_inverse(fixed_images_for_inverse, rev_warp_field, displacement=True, scales=self.scales, iterations=self.iterations,
+                                                       per_axis_shrink=self.per_axis_shrink)
         if tuple(rev_inv_warp_field.shape[1:-1]) != tuple(shape[2:]):
             rev_inv_warp_field = device_aware_interpolate(
                 rev_inv_warp_field.permute(*self.rev_warp.permute_vtoimg),
