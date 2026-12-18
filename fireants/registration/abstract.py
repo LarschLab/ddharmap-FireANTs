@@ -32,6 +32,60 @@ from fireants.interpolator.grid_sample import device_aware_interpolate
 from fireants.io.keypoints import BatchedKeypoints
 import logging
 from fireants.registration.progress import ProgressCallback, emit_progress
+from fireants.utils.globals import MIN_IMG_SIZE
+
+
+def ants_shrink_factors(scale: float, spacing: List[float]) -> List[int]:
+    """Per-axis integer shrink factors, chosen as ANTs does for anisotropic images.
+
+    For nominal shrink ``s`` each axis gets the factor ``k`` in ``1..s`` whose
+    resulting spacing ``k * spacing[d]`` is closest to ``s * min(spacing)``; ties
+    go to the smaller factor (ANTs ``antsRegistrationHelper`` behaviour). For L395
+    fixed spacing (0.596, 0.596, 2.0) um, shrink 12 gives (12, 12, 4).
+
+    Args:
+        scale: nominal shrink factor; must be a whole number.
+        spacing: voxel spacing per axis, in any consistent order and unit.
+
+    Returns:
+        Shrink factor per axis, in the order of ``spacing``.
+    """
+    if float(scale) != int(scale) or scale < 1:
+        raise ValueError(f"per-axis shrink needs whole-number scales >= 1, got {scale}")
+    s = int(scale)
+    target = s * min(spacing)
+    return [min(range(1, s + 1), key=lambda k: (abs(k * sp - target), k)) for sp in spacing]
+
+
+def tensor_axis_spacing(images: BatchedImages) -> List[float]:
+    """Voxel spacing of the first image, in tensor axis order (reverse of ITK order)."""
+    linear = images.px2phy[0, :-1, :-1]
+    itk_order = torch.linalg.vector_norm(linear, dim=0).tolist()
+    return itk_order[::-1]
+
+def set_physical_step_frame(warp, fixed_images: BatchedImages, target_images: BatchedImages,
+                            affine: Optional[torch.Tensor] = None) -> None:
+    """Make an ANTs-rule (global_max) SGD warp take its steps in fixed physical space.
+
+    Does nothing for other deformations or optimizers. The warp stores displacements in the
+    normalized coordinates of `target_images`, applied after `affine` (physical fixed -> target).
+
+    Args:
+        warp: the registration's warp module (e.g. CompositiveWarp).
+        fixed_images: images that define the warp's grid.
+        target_images: images whose normalized coordinates the displacement is stored in
+            (moving for Greedy and the SyN forward warp, fixed for the SyN reverse warp).
+        affine: [B, D+1, D+1] physical fixed -> target map; None means identity.
+    """
+    from fireants.registration.optimizers.sgd import WarpSGD
+    optimizer = getattr(warp, "optimizer", None)
+    if not isinstance(optimizer, WarpSGD) or optimizer.step_normalization != "global_max":
+        return
+    dims = fixed_images.dims
+    target_phy2torch = torch.linalg.inv(target_images.torch2phy[:, :dims, :dims].to(optimizer.warp.dtype))
+    physical_to_warp = target_phy2torch if affine is None else target_phy2torch @ affine[:, :dims, :dims].to(target_phy2torch)
+    optimizer.set_step_frame(physical_to_warp, fixed_images.torch2phy[:, :dims, :dims])
+
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -100,6 +154,7 @@ class AbstractRegistration(ABC):
                 reduction: str = 'mean',
                 tolerance: float = 1e-6, max_tolerance_iters: int = 10,
                 smoothing_sigmas: Optional[List[float]] = None,
+                per_axis_shrink: bool = False,
                 progress_bar: bool = True,
                 progress_callback: ProgressCallback = None,
                 dtype: torch.dtype = torch.float32,
@@ -115,6 +170,9 @@ class AbstractRegistration(ABC):
         if smoothing_sigmas is not None and len(smoothing_sigmas) != len(self.scales):
             raise ValueError("smoothing_sigmas must match number of scales")
         self.smoothing_sigmas = smoothing_sigmas
+        # False: every axis shrinks by `scale` (floored at MIN_IMG_SIZE voxels).
+        # True: ANTs-style per-axis factors from voxel spacing (see ants_shrink_factors).
+        self.per_axis_shrink = bool(per_axis_shrink)
         # check for fixed and moving image sizes
         self.fixed_images = fixed_images
         self.moving_images = moving_images
@@ -200,6 +258,14 @@ class AbstractRegistration(ABC):
     def _ensure_finite_tensor(self, tensor: torch.Tensor, stage: str, scale: Any, iteration: int, name: str) -> None:
         if not torch.isfinite(tensor.detach()).all().cpu().item():
             raise FloatingPointError(f"{stage} produced non-finite {name} at scale {scale}, iteration {iteration}")
+
+    def _level_size(self, images: BatchedImages, scale: float) -> List[int]:
+        """Grid size of `images` at one pyramid level."""
+        size = images.shape[2:]
+        if not self.per_axis_shrink:
+            return [max(int(n / scale), MIN_IMG_SIZE) for n in size]
+        factors = ants_shrink_factors(scale, tensor_axis_spacing(images))
+        return [max(n // k, 1) for n, k in zip(size, factors)]
 
     def _gaussians_for_scale(
         self,

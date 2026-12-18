@@ -22,9 +22,8 @@ from typing import List, Optional, Union, Callable
 from tqdm import tqdm
 import SimpleITK as sitk
 
-from fireants.utils.globals import MIN_IMG_SIZE
 from fireants.io.image import BatchedImages, FakeBatchedImages
-from fireants.registration.abstract import AbstractRegistration
+from fireants.registration.abstract import AbstractRegistration, set_physical_step_frame
 from fireants.registration.deformation.svf import StationaryVelocity
 from fireants.registration.deformation.compositive import CompositiveWarp
 from fireants.losses.cc import gaussian_1d, separable_filtering
@@ -154,6 +153,7 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
             raise ValueError('Invalid initial affine shape: {}'.format(init_affine.shape))
         # make it contiguous
         self.affine = self.affine.contiguous()
+        set_physical_step_frame(self.warp, fixed_images, moving_images, self.affine)
 
     def get_inverse_warp_parameters(self, fixed_images: Union[BatchedImages, FakeBatchedImages], \
                                              moving_images: Union[BatchedImages, FakeBatchedImages], \
@@ -290,22 +290,23 @@ class GreedyRegistration(AbstractRegistration, DeformableMixin):
         warp_gaussian = [gaussian_1d(s, truncated=2) for s in (torch.zeros(self.dims, device=fixed_arrays.device, dtype=self.dtype) + self.smooth_warp_sigma)]
         # multi-scale optimization
         self._emit_progress(event="stage_start", stage="Greedy", total_iterations=sum(self.iterations))
-        for scale, iters in zip(self.scales, self.iterations):
+        for scale_index, (scale, iters) in enumerate(zip(self.scales, self.iterations)):
             self.convergence_monitor.reset()
             self._emit_progress(event="scale_start", stage="Greedy", scale=scale, iterations=iters)
             # notify loss function of scale change if it supports it
             if hasattr(self.loss_fn, 'set_current_scale_and_iterations'):
                 self.loss_fn.set_current_scale_and_iterations(scale, iters)
             # resize images
-            size_down = [max(int(s / scale), MIN_IMG_SIZE) for s in fixed_size]
-            moving_size_down = [max(int(s / scale), MIN_IMG_SIZE) for s in moving_size]
+            size_down = self._level_size(self.fixed_images, scale)
+            moving_size_down = self._level_size(self.moving_images, scale)
             if self.blur and scale > 1:
-                sigmas = 0.5 * torch.tensor(
-                    [sz / szdown for sz, szdown in zip(fixed_size, size_down)],
+                gaussians = self._gaussians_for_scale(
+                    scale_index,
+                    fixed_size,
+                    size_down,
                     device=fixed_arrays.device,
                     dtype=fixed_arrays.dtype,
                 )
-                gaussians = [gaussian_1d(s, truncated=2) for s in sigmas]
                 fixed_image_down = self._downsample_image_and_mask(
                     fixed_arrays,
                     size=size_down,

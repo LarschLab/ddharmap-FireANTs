@@ -6,27 +6,25 @@ Read this before resuming ANTs-parity work, zebrafish registration tuning, confo
 
 Lab record: `docs/fireants-ants-parity-roadmap.md` in the lab's wikiLogbook repository, not this one (dates, datasets, decisions). Dated evidence lives in `reports/`. The frozen pre-2026-12 agent logs are in `../agent-history/`.
 
-## Status (as of 2026-06-04; paused since)
+## Status (as of 2026-12-18)
 
 | Stage | Outcome | Evidence |
 | --- | --- | --- |
 | Rigid | **Accepted.** FireANTs `rigid_lr005` lands in the ANTs rigid basin (teacher NCC 0.761 vs 0.769) and is cached for reuse. | `reports/ants-parity-stage-gated-report-2026-06-03.md` |
 | Affine | **An accepted profile exists, but ANTs is still preferred in practice.** Default affine diverges (teacher NCC 0.230). A cached-rigid discovery pass found an accepted profile: `Adam`, LR `0.0005`, center-off, MI regular sampling `0.25`, bins `32`, scales `[12,8,4,2]`, iterations `[200,200,200,0]`, sigmas `[4,3,2,1]`. It reaches teacher MSE `0.015055` vs ANTs affine-from-same-rigid `0.014913`. In the practical timing comparison, `ANTs rigid -> ANTs affine` scored teacher MSE/NCC `0.011108/0.840582` in ~70.5 s, and `ANTs rigid -> FireANTs MPS affine` scored `0.012977/0.815558` in ~44.9 s. **Decision:** keep ANTs rigid+affine as the L395 global initializer. | `../agent-history/remaining-work-core-registration.md` (2026-06-03 entries) |
-| Nonlinear (from ANTs affine) | **Greedy improves but trails ANTs SyN; FireANTs SyN unresolved.** Default settings barely move the warp (update L2 ~4e-6); `scaledown=true` with no warp/grad smoothing is required. Best: Greedy `12x8x4`, 50x50x50 iterations, LR 0.2, compose 1, teacher NCC 0.881, vs ANTs SyN `12x8` at 0.908 (~32 s). | `reports/ants-affine-nonlinear-l395-report-2026-06-03.md`; latest campaign results (promotion, medium, ambitious medium; 2026-06-04): `../agent-history/recent-changes-core-registration.md` and `../agent-history/remaining-work-core-registration.md` |
+| Nonlinear (from ANTs affine) | **Math fixes made 2026-12-18; Greedy now matches ANTs in the slab interior, not yet at the confocal z faces; FireANTs SyN not ANTs-faithful.** The 2026-06 "best" Greedy (teacher NCC 0.881) folds ~4% of voxels; NCC hid it. Fixed: SyN smoothing args swapped and variances used as sigma (harness); per-voxel instead of global-max step normalization; scalar instead of per-axis shrink; SyN inverse double-downsampled and final composition missing the affine's linear part; steps taken in normalized moving coordinates (z steps ~6.7x too small on L395). On a 384x384x88 L395 crop vs the saved ANTs crop run: Greedy 29 s vs 1300 s, 85% of interior voxels within 2.5 um of ANTs, 18% within 15 um of a confocal z face (FireANTs pulls both faces inward). | wikiLogbook `datasets/2026-05-14_fireants-ants-parity/04-l395-parity-fixes-crop-qc`; `tests/test_ants_syn_parity_math.py` |
 | Full resolution | Full SyN runs out of memory on MPS; CPU needs ~21.6 min per full-resolution iteration. | `reports/ants-parity-calibration-report-2026-05-22.md` |
 
-## Open work (moved from the retired remaining-work trackers)
+## Open work
 
-1. **Validate the medium Greedy winners** before any new grid: run the top three full-teacher rows at full quality (CUDA) or on the payload channels (`sst1_2`, `tac3b`):
-   - `depth_sweep_prior_winner_greedy_s12x8x4_i50x50x50_lr0p2_compose1_scaledown1_warp0_grad0`
-   - `depth_sweep_best_full_greedy_s12x8x4_i50x50x50_lr0p075_compose3_scaledown1_warp0_grad0`
-   - `depth_sweep_near_tie_greedy_s12x8x4_i50x50x50_lr0p1_compose2_scaledown1_warp0_grad0`
+Do not rerun ANTs SyN unless absolutely necessary (22 min on the crop, ~63 min full volume). Compare against the saved ANTs fields (crop run `ants_syn_12x8x4`, full teacher `1Warp`).
 
-   If these drift, add Greedy early stopping or a trust region rather than widening the LR/compose ranges. First check that the campaign root `ants_affine_nonlinear_l395_medium_greedy_ambitious_20260604_codex` and its symlink targets still exist (see item 5). No ready-to-run command exists yet for the full-quality/payload run: build it from `python -m fireants.scripts.ants_affine_nonlinear_lowres_l395 --help`.
-2. **No ANTs teacher at `12x8x4`:** those rows have only full-teacher and fixed-space metrics. Generate a matching low-res ANTs teacher if same-schedule comparison is needed.
-3. **FireANTs SyN:** investigate forward/reverse update scaling or symmetric composition in the owner layer (`fireants/registration/syn.py`). Do not run another broad SyN sweep.
-4. **Affine (research only, not a pipeline blocker):** decide whether center-off becomes a named parity mode. Investigate why full-schedule loss keeps falling while teacher metrics drift at higher center-off LR (stage stop or trust region). The next probe is `center_off + Adam + regular 0.25` with LR `0.0003/0.0005/0.0007`. Scalar scales mean ANTs anisotropic shrink factors are not implemented.
-5. **Storage:** run results live under `/Volumes/dataDrive/dataProcessing/FireANTs/testReg/`. That drive filled on 2026-06-04, and two campaign roots were spilled to `/tmp/fireants_spill_20260604/` and symlinked back (they may be gone). Plan storage before long campaigns.
+1. **Confocal z-face pull:** FireANTs moves tissue within ~15 um of the confocal slab's top and bottom toward the slab centre; ANTs does not. Rescaling preprocessing to [0, 1] (zero background) reduces but does not remove it. Next: a known-zero test (one texture, thinner moving slab) and the moving-image boundary handling in sampling and gradients.
+2. **SyN export inverse:** `compositive_warp_inverse` does not pass `per_axis_shrink`, so the inverse runs at 96x96x32 on the crop. Fix before comparing SyN again.
+3. **ANTs-faithful SyN (decision pending):** centre-of-window CC force, image gradients on the midpoint images, ITK discrete Gaussian with small-variance blend, per-iteration inverse/re-inverse of both half-maps, centred virtual grids. Validate step by step against the saved ANTs crop log (first metric -0.3474267721, iterations per level 52/53/200).
+4. **Do not raise iterations to fix z:** at ANTs iteration counts, voxels below half volume rise from 4.4% to 10.8%.
+5. **Full volume and a second fish:** run ANTs-like Greedy on CUDA with visual QC including payload channels before any production use.
+6. **Affine (research only):** unchanged from 2026-06; ANTs rigid+affine stays the initializer.
 
 ## Goal
 

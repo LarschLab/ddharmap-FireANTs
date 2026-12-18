@@ -117,8 +117,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--affine-around-center", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--affine-init", default="rigid", choices=["rigid", "identity", "cof", "teacher"])
     parser.add_argument("--syn-cc-kernel-size", type=int, default=9)
-    parser.add_argument("--syn-smooth-warp-sigma", type=float, default=6.0)
-    parser.add_argument("--syn-smooth-grad-sigma", type=float, default=0.1)
+    # ANTs SyN[0.25,6,0.1]: update variance 6 -> gradient sigma sqrt(6); total variance 0.1 -> warp sigma sqrt(0.1).
+    parser.add_argument("--syn-smooth-warp-sigma", type=float, default=0.1 ** 0.5)
+    parser.add_argument("--syn-smooth-grad-sigma", type=float, default=6.0 ** 0.5)
     parser.add_argument("--syn-optimizer", default="SGD", choices=["SGD", "Adam"])
     parser.add_argument("--syn-compose-n", type=int, default=1)
     parser.add_argument("--syn-scaledown", action=argparse.BooleanOptionalAction, default=False)

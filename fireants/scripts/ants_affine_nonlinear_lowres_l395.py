@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import subprocess
 import time
 from dataclasses import dataclass
@@ -42,6 +43,9 @@ from fireants.scripts.ants_parity_calibration import (
 
 DEFAULT_OUTPUT_ROOT = Path("/Volumes/dataDrive/dataProcessing/FireANTs/testReg")
 DEFAULT_ANTS_BIN_DIR = Path("/Users/ddharmap/ANTs/antsInstallExample/install/bin")
+# Teacher profile SyN[0.25,6,0.1] (ddharmap-ANTs/ants_toRef.sh); variances in voxels^2.
+ANTS_SYN_UPDATE_FIELD_VARIANCE_VOX = 6.0
+ANTS_SYN_TOTAL_FIELD_VARIANCE_VOX = 0.1
 
 
 @dataclass(frozen=True)
@@ -91,9 +95,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("--fireants-optimizer", default="SGD", choices=["SGD", "Adam"])
     parser.add_argument("--fireants-lr", type=float, default=0.25)
     parser.add_argument("--fireants-cc-kernel-size", type=int, default=9)
-    parser.add_argument("--fireants-smooth-warp-sigma", type=float, default=6.0)
-    parser.add_argument("--fireants-smooth-grad-sigma", type=float, default=0.1)
+    # ANTs SyN[step, update_variance, total_variance] gives Gaussian *variances* in voxels:
+    # update variance -> gradient smoothing, total variance -> warp smoothing.
+    parser.add_argument("--fireants-smooth-warp-sigma", type=float, default=math.sqrt(ANTS_SYN_TOTAL_FIELD_VARIANCE_VOX))
+    parser.add_argument("--fireants-smooth-grad-sigma", type=float, default=math.sqrt(ANTS_SYN_UPDATE_FIELD_VARIANCE_VOX))
+    parser.add_argument("--fireants-step-normalization", default="per_voxel", choices=["per_voxel", "global_max"])
+    parser.add_argument("--fireants-cc-smooth-nr", type=float, default=1e-5,
+                        help="CC numerator epsilon; 0 removes the spurious force where one image is blank.")
     parser.add_argument("--fireants-compose-n", type=int, default=1)
+    parser.add_argument("--fireants-per-axis-shrink", action=argparse.BooleanOptionalAction, default=False,
+                        help="ANTs-style per-axis shrink factors from voxel spacing (e.g. 12 -> 12,12,4 for L395).")
     parser.add_argument("--fireants-scaledown", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--winsorize", default="0.05,0.95")
     parser.add_argument("--histogram-matching", action=argparse.BooleanOptionalAction, default=True)
@@ -346,7 +357,10 @@ def run_external_candidate(
 ) -> Dict[str, Any]:
     log_path = output_dir / f"{method}_{schedule}.log"
     start = time.perf_counter()
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    except FileNotFoundError as exc:  # ANTs not installed here: record it, keep the FireANTs rows
+        proc = subprocess.CompletedProcess(cmd, returncode=127, stdout=f"missing ANTs binary: {exc}")
     total = time.perf_counter() - start
     log_path.write_text(proc.stdout, encoding="utf-8")
     status = "complete" if proc.returncode == 0 and output_path.exists() else external_status(proc.stdout, proc.returncode)
@@ -497,6 +511,7 @@ def build_fireants_registration(
         "moving_images": moving_reg_batch,
         "loss_type": "cc",
         "cc_kernel_size": int(args.fireants_cc_kernel_size),
+        "loss_params": {"smooth_nr": float(args.fireants_cc_smooth_nr)},
         "deformation_type": "compositive",
         "optimizer": str(args.fireants_optimizer),
         "optimizer_lr": float(args.fireants_lr),
@@ -504,12 +519,14 @@ def build_fireants_registration(
         "smooth_grad_sigma": float(args.fireants_smooth_grad_sigma),
         "init_affine": affine.detach(),
         "smoothing_sigmas": [float(value) for value in schedule.smoothing_sigmas],
+        "per_axis_shrink": bool(args.fireants_per_axis_shrink),
         "progress_bar": bool(args.progress_bar),
     }
     if family == "syn":
         common["optimizer_params"] = {
             "compose_n": int(args.fireants_compose_n),
             "scaledown": bool(args.fireants_scaledown),
+            "step_normalization": str(args.fireants_step_normalization),
         }
         common["record_diagnostics"] = True
         return SyNRegistration(**common)
@@ -517,6 +534,7 @@ def build_fireants_registration(
         common["optimizer_params"] = {
             "compose_n": int(args.fireants_compose_n),
             "scaledown": bool(args.fireants_scaledown),
+            "step_normalization": str(args.fireants_step_normalization),
         }
         common["record_diagnostics"] = True
         return GreedyRegistration(**common)

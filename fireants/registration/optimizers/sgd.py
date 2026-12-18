@@ -35,6 +35,10 @@ class WarpSGD:
                  smoothing_gaussians=None, grad_gaussians=None,
                  freeform=False,
                  compose_n=10,     # apply (Id + update)^n before composing with existing warp
+                 # "per_voxel": each voxel's step is normalized on its own (scaled by `scaledown`).
+                 # "global_max": ANTs SyN rule; the whole update is scaled so its largest vector
+                 # moves `lr` voxels of the current level, keeping relative force magnitudes.
+                 step_normalization: str = "per_voxel",
                  # distributed params
                  rank: int = 0,
                  dim_to_shard: int = 0,
@@ -54,7 +58,16 @@ class WarpSGD:
             raise ValueError("Invalid weight_decay value: {}".format(weight_decay))
         if lr < 0.0:
             raise ValueError("Invalid lr value: {}".format(lr))
+        if step_normalization not in ("per_voxel", "global_max"):
+            raise ValueError(f"Invalid step_normalization: {step_normalization}")
+        if step_normalization == "global_max" and scaledown:
+            raise ValueError("scaledown only applies to step_normalization='per_voxel'")
+        self.step_normalization = step_normalization
         self.n_dims = len(warp.shape) - 2
+        # Step frame for step_normalization="global_max" (see set_step_frame). None means the
+        # warp's own normalized coordinates are treated as the space the step is taken in.
+        self.physical_to_warp = None
+        self.fixed_torch2phy = None
         # get half resolutions
         self.half_resolution = 1.0/(max(warp.shape[1:-1]) - 1)
         self.warp = warp
@@ -155,6 +168,8 @@ class WarpSGD:
             else:
                 # grad = buf
                 grad.copy_(buf)
+        if self.step_normalization == "global_max":
+            return self._global_max_step(grad)
         ## renormalize and update warp (per pixel)
         gradmax = self.eps + grad.norm(p=2, dim=-1, keepdim=True)
         # gradmean = gradmax.flatten(1).mean(1)  # [B,]
@@ -172,15 +187,76 @@ class WarpSGD:
         grad.div_(gradmax).mul_(self.half_resolution)
         # multiply by learning rate
         grad.mul_(-self.lr)
+        self._compose_update(grad)
+
+    def set_step_frame(self, physical_to_warp: torch.Tensor, fixed_torch2phy: torch.Tensor) -> None:
+        """Take global-max steps in fixed physical space, as ANTs SyN does.
+
+        The warp stores displacements in its own normalized coordinates (for a Greedy or SyN
+        forward warp: normalized *moving* coordinates, added after the affine). A gradient step
+        in those coordinates scales each physical axis by the square of its normalized-unit
+        length, so a moving image that is wide in x/y but thin in z barely moves in z. With a
+        frame, the step is steepest descent for a displacement delta in fixed physical space
+        (um), scaled so its largest vector moves `lr` voxels of the current fixed grid, and the
+        old warp is composed at the matching fixed-grid offset.
+
+        Args:
+            physical_to_warp: [B, D, D] linear map S from a fixed-space physical displacement to
+                the warp's stored coordinates. Greedy/SyN forward warp: moving phy2torch @ affine;
+                SyN reverse warp: fixed phy2torch (linear parts).
+            fixed_torch2phy: [B, D, D] linear part of the fixed image's normalized-to-physical map.
+
+        Raises:
+            ValueError: if step_normalization is not "global_max" or compose_n > 1.
+        """
+        if self.step_normalization != "global_max":
+            raise ValueError("a step frame only applies to step_normalization='global_max'")
         if self.compose_n > 1:
-            grad = compose_n_warps(grad, self.compose_n, self.affine_init, self.grid)
-        # compositional update
-        if self.freeform:
-            grad.add_(self.warp.data)
+            raise ValueError("a step frame requires compose_n == 1")
+        self.physical_to_warp = physical_to_warp.detach().to(self.warp.dtype)
+        self.fixed_torch2phy = fixed_torch2phy.detach().to(self.warp.dtype)
+
+    def _global_max_step(self, grad: torch.Tensor):
+        """ANTs SyN step rule: the whole update is scaled so its largest vector moves `lr` voxels.
+
+        `grad` is dL/du in the warp's stored coordinates. With frame S (physical_to_warp) and
+        fixed scaling T_f, the physical steepest-descent direction is delta = -S^T grad, its
+        length in fixed-grid voxels is |diag((n - 1) / 2) T_f^-1 delta|, and the stored update is
+        S delta. Without a frame S = T_f = I (the warp's normalized coordinates are the metric).
+        Vector component i belongs to spatial axis (n_dims - 1 - i) (torch grid order).
+        """
+        if self.physical_to_warp is None:
+            physical = -grad
+            grid_offset = physical
         else:
-            grad.add_(fireants_interpolator.warp_composer(self.warp.data, affine=self.affine_init, v=grad, grid=self.grid, align_corners=True))
-        # smooth result if asked for
+            physical = -torch.einsum('bji,b...j->b...i', self.physical_to_warp, grad)
+            grid_offset = torch.einsum('bij,b...j->b...i', torch.linalg.inv(self.fixed_torch2phy), physical)
+        spatial = grad.shape[1:-1]
+        voxels_per_unit = torch.tensor([(n - 1) / 2 for n in reversed(spatial)], device=grad.device, dtype=grad.dtype)
+        voxel_length = (grid_offset * voxels_per_unit).norm(p=2, dim=-1)
+        maximum = voxel_length.flatten(1).amax(dim=1).clamp_min(self.eps)
+        scale = (self.lr / maximum).reshape(-1, *([1] * (self.n_dims + 1)))
+        grid_offset = grid_offset * scale
+        if self.physical_to_warp is None:
+            return self._compose_update(grid_offset)
+        update = torch.einsum('bij,b...j->b...i', self.physical_to_warp, physical * scale)
+        return self._compose_update(update, grid_offset=grid_offset)
+
+    def _compose_update(self, update: torch.Tensor, grid_offset: Optional[torch.Tensor] = None):
+        """Compose the (already scaled) update with the current warp, then smooth it.
+
+        new warp(x) = update(x) + warp(x + grid_offset(x)). `grid_offset` is the update expressed
+        as an offset on the warp's own grid; it defaults to `update` itself, which is exact only
+        when the warp's stored coordinates are the grid's normalized coordinates.
+        """
+        if grid_offset is None:
+            grid_offset = update
+        if self.compose_n > 1:
+            update = compose_n_warps(update, self.compose_n, self.affine_init, self.grid)
+        if self.freeform:
+            update.add_(self.warp.data)
+        else:
+            update.add_(fireants_interpolator.warp_composer(self.warp.data, affine=self.affine_init, v=grid_offset, grid=self.grid, align_corners=True))
         if self.smoothing_gaussians is not None:
-            grad = self.smoothing_wrapper(grad, self.smoothing_gaussians, self.padding_smoothing)
-        self.warp.data.copy_(grad)
-        pass
+            update = self.smoothing_wrapper(update, self.smoothing_gaussians, self.padding_smoothing)
+        self.warp.data.copy_(update)

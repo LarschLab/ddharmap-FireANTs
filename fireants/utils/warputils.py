@@ -34,11 +34,13 @@ from fireants.interpolator import fireants_interpolator
 class InverseConsistencyOperator(nn.Module):
     '''
     Multi-scale inverse consistency operator (to compute inverse of warp)
+
+    `image` is kept for API compatibility; the comparison grid is taken from the
+    displacement being optimized, not from the image size.
     '''
     def __init__(self, ref_disp: torch.Tensor, image: BatchedImages):
         super().__init__()
         self.ref_disp = ref_disp.detach()
-        self.image_size = image.shape[2:]
         self.dims = len(ref_disp.shape) - 2
         if self.dims == 3:  
             self.permute_vtoimg = (0, 4, 1, 2, 3)       # [b, h, w, d, c] -> [b, c, h, w, d]
@@ -51,15 +53,13 @@ class InverseConsistencyOperator(nn.Module):
     
     def forward(self, disp: torch.Tensor):
         ''' compute the inverse consistency loss '''
-        shape = [1, 1] + list(disp.shape[1:-1])
-        scale = [float(t)/float(s) for s, t in zip(shape[2:], self.image_size)]  # shape will only be downsampled versions of image_size
-        scale = max(scale)    # some dimensions may be downsampled to 32 instead of H/s
-        assert scale >= 1, f"Scale factor is {scale}, which is less than 1"
-        # ref_shape = [1, 1] + list(self.ref_warp.shape[1:-1])
-        # if ref_shape != shape:
-        if scale > 1:
+        # Compare on the grid being optimized. ref_disp may already be a low-resolution
+        # field (e.g. SyN's reverse warp after a coarse schedule), so resize to the
+        # target grid size directly rather than by a factor relative to the image.
+        target_size = list(disp.shape[1:-1])
+        if list(self.ref_disp.shape[1:-1]) != target_size:
             linear = 'bilinear' if self.dims == 2 else 'trilinear'
-            ref_disp_i = device_aware_interpolate(self.ref_disp.permute(*self.permute_vtoimg), scale_factor=1.0/scale, mode=linear, align_corners=True).permute(*self.permute_imgtov)
+            ref_disp_i = device_aware_interpolate(self.ref_disp.permute(*self.permute_vtoimg), size=target_size, mode=linear, align_corners=True).permute(*self.permute_imgtov)
         else:
             ref_disp_i = self.ref_disp
 

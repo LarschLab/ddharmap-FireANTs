@@ -21,17 +21,42 @@ from torch import nn
 from fireants.io.image import BatchedImages, FakeBatchedImages
 from torch.optim import SGD, Adam
 from torch.nn import functional as F
-from fireants.utils.globals import MIN_IMG_SIZE
-from fireants.registration.abstract import AbstractRegistration
+from fireants.registration.abstract import AbstractRegistration, set_physical_step_frame
 from fireants.registration.deformation.compositive import CompositiveWarp
 from fireants.registration.deformation.svf import StationaryVelocity
 from fireants.losses.cc import gaussian_1d, separable_filtering
 from fireants.utils.imageutils import downsample
-from fireants.utils.util import compose_warp
 from fireants.utils.warputils import compositive_warp_inverse
 from fireants.interpolator import fireants_interpolator
 from fireants.interpolator.grid_sample import device_aware_interpolate
 from fireants.registration.deformablemixin import DeformableMixin
+
+
+def compose_midpoint_warps(fwd_disp: torch.Tensor, rev_inv_disp: torch.Tensor, affine_map: torch.Tensor) -> torch.Tensor:
+    """Compose SyN's two half-warps into one fixed-to-moving displacement.
+
+    During optimization the moving image is sampled at ``a(x) + u(x)`` (``u`` in
+    normalized *moving* coordinates, added after the initial affine ``a(x) = Bx + b``)
+    and the fixed image at ``x + r(x)`` (normalized *fixed* coordinates). With
+    ``v = (Id + r)^-1 - Id``, the fixed-to-moving map is
+    ``a(x + v(x)) + u(x + v(x)) = a(x) + B v(x) + u(x + v(x))``.
+    The affine's linear part must act on ``v``; adding ``v`` directly is only
+    correct when ``B`` is the identity.
+
+    Args:
+        fwd_disp: forward displacement ``u``, shape ``[N, *spatial, dims]``.
+        rev_inv_disp: inverse of the reverse displacement ``v``, same shape.
+        affine_map: normalized initial affine ``[N, dims, dims+1]``; only ``B`` is used,
+            the translation stays in the base sampling grid.
+
+    Returns:
+        Displacement ``B v + u(x + v)`` to be added to ``a(x)``, shape of ``fwd_disp``.
+    """
+    linear = affine_map[:, :, :-1]
+    mapped_inverse = torch.einsum('bij,b...j->b...i', linear, rev_inv_disp)
+    sampled_forward = fireants_interpolator.warp_composer(fwd_disp, None, rev_inv_disp, align_corners=True)
+    return mapped_inverse + sampled_forward
+
 
 class SyNRegistration(AbstractRegistration, DeformableMixin):
     """Symmetric Normalization (SyN) registration class for non-linear image alignment.
@@ -148,6 +173,9 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
             self.affine = torch.cat([init_affine.detach(), row], dim=1).to(self.dtype)
         else:
             raise ValueError('Invalid initial affine shape: {}'.format(init_affine.shape))
+        # forward warp: moving coordinates after the affine; reverse warp: fixed coordinates
+        set_physical_step_frame(self.fwd_warp, fixed_images, moving_images, self.affine)
+        set_physical_step_frame(self.rev_warp, fixed_images, fixed_images)
 
 
     def get_warp_parameters(
@@ -226,8 +254,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
             warp_gaussian = [gaussian_1d(s, truncated=2) for s in (torch.zeros(self.dims, device=working_device, dtype=self.dtype) + self.smooth_warp_sigma)]
             fwd_warp_field = separable_filtering(fwd_warp_field.permute(*self.fwd_warp.permute_vtoimg), warp_gaussian).permute(*self.fwd_warp.permute_imgtov)
             rev_inv_warp_field = separable_filtering(rev_inv_warp_field.permute(*self.rev_warp.permute_vtoimg), warp_gaussian).permute(*self.rev_warp.permute_imgtov)
-        # # compose the two warp fields
-        composed_warp = compose_warp(fwd_warp_field, rev_inv_warp_field)
+        composed_warp = compose_midpoint_warps(fwd_warp_field, rev_inv_warp_field, affine_map_init)
         return {
             'affine': affine_map_init,
             'grid': composed_warp,
@@ -279,7 +306,7 @@ class SyNRegistration(AbstractRegistration, DeformableMixin):
             if hasattr(self.loss_fn, 'set_current_scale_and_iterations'):
                 self.loss_fn.set_current_scale_and_iterations(scale, iters)
             # resize images 
-            size_down = [max(int(s / scale), MIN_IMG_SIZE) for s in fixed_size]
+            size_down = self._level_size(self.fixed_images, scale)
             if self.blur and scale > 1:
                 gaussians = self._gaussians_for_scale(
                     scale_index,
