@@ -251,7 +251,11 @@ def ants_cc_value_and_forces(fixed: torch.Tensor, moving: torch.Tensor, grid: Gr
     common = 2.0 * s_fm / (safe_ff * safe_mm)
     weight_moving = torch.where(valid, common * (centred_f - s_fm / safe_mm * centred_m), torch.zeros_like(common))
     weight_fixed = torch.where(valid, common * (centred_m - s_fm / safe_ff * centred_f), torch.zeros_like(common))
+    # free the window statistics before the gradients: peak memory at fine levels
+    del count, sum_f, sum_m, mean_f, mean_m, s_ff, s_mm, s_fm, product, defined, local_cc, valid, safe_ff, safe_mm
+    del centred_f, centred_m, common
     force_moving = weight_moving.unsqueeze(-1) * itk_central_difference_gradient(moving, grid)
+    del weight_moving
     force_fixed = weight_fixed.unsqueeze(-1) * itk_central_difference_gradient(fixed, grid)
     return value, force_moving, force_fixed
 
@@ -330,7 +334,6 @@ def itk_smooth_displacement_field(field: torch.Tensor, variance: float) -> torch
     if variance < 0.5:
         weight = 1.0 - variance / 0.5
         smooth = weight * smooth + (1.0 - weight) * field
-    smooth = smooth.clone()
     smooth[0] = 0; smooth[-1] = 0; smooth[:, 0] = 0; smooth[:, -1] = 0; smooth[:, :, 0] = 0; smooth[:, :, -1] = 0
     return smooth
 
@@ -353,7 +356,7 @@ def invert_displacement_field(field: torch.Tensor, initial_inverse: torch.Tensor
     Each iteration composes ``field`` after the current inverse, measures the residual in voxels, and moves the
     inverse against the residual with step 0.75 (first iteration) or 0.5, clipping large residuals.
     """
-    inverse = initial_inverse.clone()
+    inverse = initial_inverse  # never modified in place: the first update below makes a new tensor
     spacing = torch.as_tensor(grid.spacing, device=field.device, dtype=field.dtype)
     max_error = mean_error = float("inf")
     iteration = 0
@@ -367,7 +370,9 @@ def invert_displacement_field(field: torch.Tensor, initial_inverse: torch.Tensor
         too_big = scaled_norm > epsilon * max_error
         factor = torch.where(too_big, epsilon * max_error / torch.where(too_big, scaled_norm, torch.ones_like(scaled_norm)),
                              torch.ones_like(scaled_norm))
+        del residual, scaled_norm, too_big
         inverse = inverse + update * factor.unsqueeze(-1) * epsilon
+        del update, factor
         if enforce_boundary:
             inverse[0] = 0; inverse[-1] = 0; inverse[:, 0] = 0; inverse[:, -1] = 0; inverse[:, :, 0] = 0; inverse[:, :, -1] = 0
     return inverse
@@ -396,10 +401,31 @@ def window_convergence_value(window: Sequence[float], total_energy: float) -> fl
 # --------------------------------------------------------------------------------------------- registration
 
 
+def _empty_device_cache(device) -> None:
+    kind = torch.device(device).type
+    if kind == "mps":
+        torch.mps.empty_cache()
+    elif kind == "cuda":
+        torch.cuda.empty_cache()
+
+
 @dataclass
 class HalfTransform:
     forward: torch.Tensor
     inverse: torch.Tensor
+
+
+def _update_half(half: HalfTransform, force: torch.Tensor, grid: Grid, points: torch.Tensor, update_variance: float,
+                 total_variance: float, learning_rate: float) -> HalfTransform:
+    """One SyN half-transform update: smooth and scale the force, compose, smooth the total, re-invert twice."""
+    update = scale_update_field(itk_smooth_displacement_field(force, update_variance), grid, learning_rate)
+    composed = compose_displacement_fields(update, half.forward, grid, points)
+    del update
+    total = itk_smooth_displacement_field(composed, total_variance)
+    del composed
+    inverse = invert_displacement_field(total, half.inverse, grid, points)
+    forward = invert_displacement_field(inverse, total, grid, points)
+    return HalfTransform(forward, inverse)
 
 
 def _sitk_affine_to_torch(transform: sitk.Transform, device, dtype) -> tuple:
@@ -433,7 +459,7 @@ def ants_syn(fixed: sitk.Image, moving: sitk.Image, initial_transform: Optional[
     metrics: List[List[float]] = []; iterations_run: List[int] = []
     previous_grid = None
     for level, grid in enumerate(grids):
-        to_t = lambda img: torch.as_tensor(sitk.GetArrayFromImage(img).astype(np.float64), device=device, dtype=dtype)
+        to_t = lambda img: torch.as_tensor(sitk.GetArrayFromImage(img), device=device).to(dtype)
         fixed_smooth = to_t(ants_smooth_for_level(fixed_pre, smoothing_sigmas_voxels[level]))
         moving_smooth = to_t(ants_smooth_for_level(moving_pre, smoothing_sigmas_voxels[level]))
         points = grid.points(device, dtype)
@@ -451,17 +477,17 @@ def ants_syn(fixed: sitk.Image, moving: sitk.Image, initial_transform: Optional[
             fixed_points = points + half_fixed.inverse
             moving_points = (points + half_moving.inverse) @ affine[0].T + affine[1]
             fixed_mid = itk_linear_sample(fixed_smooth, fixed_grid, fixed_points)
+            del fixed_points
             moving_mid = itk_linear_sample(moving_smooth, moving_grid, moving_points)
+            del moving_points
             value, force_moving, force_fixed = ants_cc_value_and_forces(fixed_mid, moving_mid, grid, radius)
-            new_halves = []
-            for half, force in ((half_fixed, force_moving), (half_moving, force_fixed)):
-                update = scale_update_field(itk_smooth_displacement_field(force, update_variance), grid, learning_rate)
-                total = itk_smooth_displacement_field(
-                    compose_displacement_fields(update, half.forward, grid, points), total_variance)
-                inverse = invert_displacement_field(total, half.inverse, grid, points)
-                forward = invert_displacement_field(inverse, total, grid, points)
-                new_halves.append(HalfTransform(forward, inverse))
-            half_fixed, half_moving = new_halves
+            del fixed_mid, moving_mid
+            # Both forces come from the same midpoint images, and each half's update depends only on its own
+            # force and its own previous fields, so each half can be replaced as soon as it is updated.
+            half_fixed = _update_half(half_fixed, force_moving, grid, points, update_variance, total_variance, learning_rate)
+            del force_moving
+            half_moving = _update_half(half_moving, force_fixed, grid, points, update_variance, total_variance, learning_rate)
+            del force_fixed
             metric = float(value)
             level_metrics.append(metric)
             energies.append(metric); total_energy += abs(metric)
@@ -474,6 +500,8 @@ def ants_syn(fixed: sitk.Image, moving: sitk.Image, initial_transform: Optional[
                 break
         metrics.append(level_metrics); iterations_run.append(iteration)
         previous_grid = grid
+        del fixed_smooth, moving_smooth, points
+        _empty_device_cache(device)
     points = previous_grid.points(device, dtype)
     forward = compose_displacement_fields(half_moving.inverse, half_fixed.forward, previous_grid, points)
     inverse = compose_displacement_fields(half_fixed.inverse, half_moving.forward, previous_grid, points)
